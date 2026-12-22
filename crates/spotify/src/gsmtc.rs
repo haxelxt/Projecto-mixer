@@ -208,7 +208,7 @@ impl MediaSource for GsmtcMediaSource {
                                 break;
                             }
                         }
-                        acc.join(" ")
+                        acc.join(", ")
                     })
                     .unwrap_or_default();
 
@@ -256,6 +256,7 @@ impl MediaSource for GsmtcMediaSource {
                     source_app_id: matched_id.clone(),
                     is_podcast,
                     is_advertisement,
+                    session_genres: genres_str,
                     is_remote_connect: false,
                     detected_sessions_count: count,
                 },

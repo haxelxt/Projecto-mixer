@@ -120,6 +120,8 @@ pub struct TrackInfo {
     pub source_app_id: String,
     pub is_podcast: bool,
     pub is_advertisement: bool,
+    #[serde(default)]
+    pub session_genres: String,
     pub is_remote_connect: bool,
     pub detected_sessions_count: usize,
 }
@@ -137,6 +139,7 @@ impl Default for TrackInfo {
             source_app_id: String::new(),
             is_podcast: false,
             is_advertisement: false,
+            session_genres: String::new(),
             is_remote_connect: false,
             detected_sessions_count: 0,
         }

@@ -18,7 +18,7 @@ pub fn format_time(secs: f64) -> String {
 
 pub fn render_now_playing_card(
     ui: &mut Ui,
-    state: &UiState,
+    state: &mut UiState,
     cover_texture: Option<&TextureHandle>,
     cmd_tx: &Sender<AppCommand>,
 ) {
@@ -64,7 +64,13 @@ pub fn render_now_playing_card(
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let conf_pct = (state.classification.confidence * 100.0).round() as u32;
+                        let live = state.classification.origin
+                            == autoeq_core::ClassificationOrigin::LocalAudioAnalysis;
+                        let conf_pct = if live {
+                            String::new()
+                        } else {
+                            format!(" ({:.0}%)", state.classification.confidence * 100.0)
+                        };
                         let badge_bg = if state.classification.is_conservative_fallback {
                             Color32::from_rgb(56, 48, 28)
                         } else {
@@ -77,7 +83,7 @@ pub fn render_now_playing_card(
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new(format!(
-                                        "{} • {} ({conf_pct}%)",
+                                        "{} • {}{conf_pct}",
                                         state.classification.preset_name,
                                         state.config.mode.label()
                                     ))
@@ -105,10 +111,18 @@ pub fn render_now_playing_card(
                         .as_deref()
                         .unwrap_or(&state.classification.primary_genre);
                     ui.label(
-                        RichText::new(format!(
-                            "Genre: {genre_label}  •  Source: {}",
-                            state.classification.origin.label()
-                        ))
+                        RichText::new(
+                            if state.classification.origin
+                                == autoeq_core::ClassificationOrigin::LocalAudioAnalysis
+                            {
+                                "Source: Local Audio Analysis / Live EQ".to_string()
+                            } else {
+                                format!(
+                                    "Genre: {genre_label}  /  Source: {}",
+                                    state.classification.origin.label()
+                                )
+                            },
+                        )
                         .size(12.0)
                         .color(ACCENT_CYAN),
                     );
@@ -120,6 +134,22 @@ pub fn render_now_playing_card(
                         .color(TEXT_MUTED),
                 );
 
+                if !state.config.global_enabled
+                    || !state.config.metadata_eq.enabled
+                    || matches!(
+                        state.config.mode,
+                        OperatingMode::Manual | OperatingMode::Bypass
+                    )
+                {
+                    if ui.button("Enable Auto Track EQ").clicked() {
+                        state.config.mode = OperatingMode::Auto;
+                        state.config.global_enabled = true;
+                        state.config.metadata_eq.enabled = true;
+                        let _ = cmd_tx.send(AppCommand::UpdateConfig(state.config.clone()));
+                    }
+                } else if !state.backend_status.active && !state.backend_status.is_simulated {
+                    ui.label("Audio Devices: select a source to hear EQ.");
+                }
                 // Progress bar
                 if state.track.duration_secs > 0.0 {
                     let frac = (state.track.position_secs / state.track.duration_secs)
@@ -301,8 +331,11 @@ pub fn render_presets_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<App
                     .color(TEXT_PRIMARY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let generated =
-                    state.classification.origin == autoeq_core::ClassificationOrigin::MetadataEq;
+                let generated = matches!(
+                    state.classification.origin,
+                    autoeq_core::ClassificationOrigin::MetadataEq
+                        | autoeq_core::ClassificationOrigin::LocalAudioAnalysis
+                );
                 if ui
                     .button(if generated {
                         "Export Track EQ"

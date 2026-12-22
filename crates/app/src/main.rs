@@ -1,3 +1,4 @@
+mod listening;
 mod metadata_agent;
 use autoeq_audio::{
     SimulatedAudioBackend, apo_format::format_equalizer_apo_config, generate_test_wav,
@@ -308,7 +309,10 @@ async fn run_background_worker(
         ..Default::default()
     };
     let mut active_curve = manual_curve.clone();
+    let mut fft = autoeq_dsp::SpectralAnalyzer::new();
+    let mut profile = listening::ListeningProfile::default();
     let mut last_track_key = String::new();
+    let mut last_genres = String::new();
     let mut last_status = PlaybackStatus::Unknown;
 
     let refresh_backend =
@@ -484,6 +488,10 @@ async fn run_background_worker(
                 }
                 UiCommand::RouteAudio(source) => match backend.route_audio(source).await {
                     Ok(status) => {
+                        profile = listening::ListeningProfile::default();
+                        if !user_edited {
+                            last_track_key.clear();
+                        }
                         let devices = backend.list_devices().await.unwrap_or_default();
                         let _ = event_tx.send(RuntimeUiEvent::BackendUpdated {
                             status,
@@ -523,7 +531,9 @@ async fn run_background_worker(
                     {
                         let _ = set_autostart(new_cfg.autostart_windows);
                     }
-                    if new_cfg.metadata_eq != config.metadata_eq
+                    if new_cfg.mode != config.mode
+                        || new_cfg.global_enabled != config.global_enabled
+                        || new_cfg.metadata_eq != config.metadata_eq
                         || new_cfg.intensity != config.intensity
                     {
                         last_track_key.clear();
@@ -660,7 +670,27 @@ async fn run_background_worker(
             let track_changed = track_key != last_track_key;
 
             agent.observe(&track, &config, &db);
-            let enriched = agent.poll();
+            let windows = backend.take_analysis_windows();
+            let listen = config.global_enabled
+                && config.metadata_eq.enabled
+                && matches!(
+                    config.mode,
+                    OperatingMode::Auto | OperatingMode::Personal | OperatingMode::Adaptive
+                )
+                && track.playback_status == PlaybackStatus::Playing
+                && track.has_usable_metadata()
+                && !track.is_podcast;
+            if track_changed {
+                profile = listening::ListeningProfile::default();
+            }
+            let ready = listen
+                && !track_changed
+                && !status_changed
+                && !user_edited
+                && current.origin == autoeq_core::ClassificationOrigin::NeutralFallback
+                && profile.observe(&mut fft, windows);
+            let enriched = agent.poll() || ready || track.session_genres != last_genres;
+            last_genres.clone_from(&track.session_genres);
             if track_changed {
                 user_edited = false;
             }
@@ -677,13 +707,24 @@ async fn run_background_worker(
                 } else {
                     classifier.classify(&track, &overrides, hint, None, &presets)
                 };
-                let generated = autoeq_classifier::metadata_eq::calculate(
+                let mut generated = autoeq_classifier::metadata_eq::calculate(
                     &track,
                     &mut classification,
                     hint,
                     &config,
                 );
 
+                if listen
+                    && generated.is_some()
+                    && classification.origin == autoeq_core::ClassificationOrigin::NeutralFallback
+                {
+                    if let Some(curve) = profile.curve(&mut classification, &config) {
+                        generated = Some(curve);
+                    } else {
+                        classification.reason =
+                            "No matching tags. Waiting for audio from the selected source.".into();
+                    }
+                }
                 let changed = classification != current;
                 current = classification;
                 if track_changed

@@ -7,6 +7,11 @@ use async_trait::async_trait;
 pub trait AudioBackend: Send + Sync {
     fn name(&self) -> &str;
 
+    /// Drain short pre-EQ mono windows for analysis outside the audio thread.
+    fn take_analysis_windows(&self) -> Vec<(u32, [f32; 2048])> {
+        Vec::new()
+    }
+
     /// Start routing from a render endpoint, or stop when no source is supplied.
     async fn route_audio(&self, _source: Option<String>) -> Result<BackendStatus> {
         self.inspect_status().await

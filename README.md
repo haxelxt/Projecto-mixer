@@ -84,7 +84,7 @@ Apri **Settings → Track EQ**. Le modifiche vengono salvate e applicate al bran
 
 Il motore considera una sola volta ogni descrittore riconosciuto. Combina i contributi su quattro regioni sovrapposte, centrate a 63 Hz, 315 Hz, 2,4 kHz e 11 kHz. Calcola poi il guadagno alle dieci frequenze dell’equalizzatore, da 31 Hz a 16 kHz. La compensazione automatica del preamplificatore stima il margine necessario per ridurre il rischio di clipping.
 
-La confidenza rappresenta l’affidabilità assegnata alla fonte o alla regola. **Track EQ non misura lo spettro della musica in riproduzione.** Due brani con gli stessi descrittori possono ricevere la stessa curva. In assenza di informazioni riconosciute sopra la soglia, il motore mantiene una curva piatta.
+La confidenza indica quanto il motore considera affidabile la fonte. Track EQ usa anche i generi disponibili nella sessione multimediale Windows. Se mancano descrittori validi, in Dashboard premi **Enable Auto Track EQ** e scegli la sorgente in **Audio Devices**. Live EQ misura 12 finestre audio prima dei filtri, esclude il silenzio e corregge il bilanciamento fino a 2 dB per banda. Analizza tutto il mix della sorgente, senza assegnare un genere al brano. La curva resta stabile fino al cambio di brano o alla disponibilita di metadati validi.
 
 ### Modalità e preferenze
 

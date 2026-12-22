@@ -13,6 +13,7 @@ use windows::{
 };
 
 struct Stream {
+    windows: mpsc::Receiver<(u32, [f32; 2048])>,
     changes: mpsc::Sender<EqCurve>,
     worker: thread::JoinHandle<std::result::Result<(), String>>,
 }
@@ -46,7 +47,10 @@ impl Default for NativeBackend {
 impl State {
     fn stop(&mut self) {
         self.status = standby();
-        if let Some(Stream { changes, worker }) = self.stream.take() {
+        if let Some(Stream {
+            changes, worker, ..
+        }) = self.stream.take()
+        {
             drop(changes);
             self.status.last_error = worker
                 .join()
@@ -66,6 +70,15 @@ impl Drop for State {
 impl AudioBackend for NativeBackend {
     fn name(&self) -> &str {
         "AutoEQ / Windows WASAPI"
+    }
+
+    fn take_analysis_windows(&self) -> Vec<(u32, [f32; 2048])> {
+        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .stream
+            .as_ref()
+            .map(|stream| stream.windows.try_iter().take(8).collect())
+            .unwrap_or_default()
     }
 
     async fn inspect_status(&self) -> Result<BackendStatus> {
@@ -125,6 +138,7 @@ impl AudioBackend for NativeBackend {
         let route = format!("{} -> {}", src.name, dst.name);
         let destination = dst.id.clone();
         let (changes, rx) = mpsc::channel();
+        let (tap, windows) = mpsc::sync_channel(8);
         let (ready, init) = mpsc::channel();
         let curve = state.curve.clone();
         let worker = thread::Builder::new()
@@ -133,12 +147,17 @@ impl AudioBackend for NativeBackend {
                 // COM objects are created, used and released on this thread only.
                 unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
                     .map_err(|e| e.to_string())?;
-                let result = pump(&id, &destination, curve, rx, ready).map_err(|e| e.to_string());
+                let result =
+                    pump(&id, &destination, curve, rx, ready, tap).map_err(|e| e.to_string());
                 unsafe { CoUninitialize() };
                 result
             })
             .map_err(|e| AutoEqError::AudioBackend(e.to_string()))?;
-        state.stream = Some(Stream { changes, worker });
+        state.stream = Some(Stream {
+            changes,
+            worker,
+            windows,
+        });
         let Ok(rate) = init.recv() else {
             state.stop();
             return Err(AutoEqError::AudioBackend(
@@ -168,6 +187,7 @@ fn pump(
     curve: EqCurve,
     changes: mpsc::Receiver<EqCurve>,
     ready: mpsc::Sender<u32>,
+    tap: mpsc::SyncSender<(u32, [f32; 2048])>,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     // SAFETY: both clients remain alive through all service calls. Shared streams use
     // stereo IEEE float, so each acquired frame contains exactly two f32 samples.
@@ -215,6 +235,8 @@ fn pump(
         processor.update_curve(&curve);
         input.Start()?;
         output.Start()?;
+        let mut window = [0.0; 2048];
+        let mut index = 0;
         ready.send(rate)?;
         loop {
             match changes.try_recv() {
@@ -243,6 +265,19 @@ fn pump(
                 );
             }
             capture.ReleaseBuffer(frames)?;
+            // Four snapshots per second. Never wait for the UI or FFT worker.
+            for frame in samples.chunks_exact(2) {
+                if index < window.len() {
+                    window[index] = (frame[0] + frame[1]) * 0.5;
+                }
+                index += 1;
+                if index == window.len() {
+                    let _ = tap.try_send((rate, window));
+                }
+                if index == rate as usize / 4 {
+                    index = 0;
+                }
+            }
             processor.process_stereo_interleaved(samples);
             // Bound latency if the independent endpoint clocks drift.
             let count = frames.min(capacity.saturating_sub(output.GetCurrentPadding()?));

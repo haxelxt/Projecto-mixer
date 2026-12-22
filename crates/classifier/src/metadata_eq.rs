@@ -91,6 +91,8 @@ pub fn calculate(
     let genre = opts.genre_weight.clamp(0.0, 2.0);
     let tags = opts.tag_weight.clamp(0.0, 2.0);
     let version = opts.version_weight.clamp(0.0, 2.0);
+    evidence.add(&track.session_genres, genre, 0.85, min);
+    let session_match = !evidence.0.is_empty();
     if !class.is_conservative_fallback {
         evidence.add(&class.primary_genre, genre, class.confidence, min);
         if let Some(sub) = &class.subgenre {
@@ -184,6 +186,7 @@ pub fn calculate(
     if class.is_conservative_fallback {
         class.primary_genre = hint
             .and_then(|h| h.primary_genre.clone())
+            .or_else(|| session_match.then(|| track.session_genres.clone()))
             .unwrap_or_else(|| "Unclassified".into());
     }
     class.origin = Origin::MetadataEq;
@@ -193,7 +196,14 @@ pub fn calculate(
     class.preset_name = "Track EQ".into();
     class.reason = format!(
         "{} • {} • ±{limit:.1} dB limit",
-        hint.map_or("Local", |h| &h.provider_name),
+        hint.map_or(
+            if session_match {
+                "Windows media session"
+            } else {
+                "Local"
+            },
+            |h| &h.provider_name
+        ),
         labels
     );
     Some(curve.clamped())
@@ -213,6 +223,17 @@ mod tests {
             playback_status: PlaybackStatus::Playing,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn windows_genre_works_offline() {
+        let mut track = song("Unknown");
+        track.session_genres = "rock".into();
+        let mut class = ClassificationResult::default();
+        let curve = calculate(&track, &mut class, None, &AppConfig::default()).unwrap();
+        assert!(!curve.is_effectively_flat());
+        assert_eq!(class.primary_genre, "rock");
+        assert_eq!(class.origin, Origin::MetadataEq);
     }
 
     fn metadata(tag: &str) -> TrackMetadataHint {
