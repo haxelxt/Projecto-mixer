@@ -1,0 +1,25 @@
+[package]
+name = "autoeq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+autoeq-audio = { path = "../audio" }
+autoeq-classifier = { path = "../classifier" }
+autoeq-core = { path = "../core" }
+autoeq-database = { path = "../database" }
+autoeq-dsp = { path = "../dsp" }
+autoeq-metadata = { path = "../metadata" }
+autoeq-platform-windows = { path = "../platform_windows" }
+autoeq-presets = { path = "../presets" }
+autoeq-spotify = { path = "../spotify" }
+autoeq-ui = { path = "../ui" }
+eframe.workspace = true
+egui.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

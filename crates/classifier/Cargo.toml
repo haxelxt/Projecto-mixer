@@ -1,0 +1,13 @@
+[package]
+name = "autoeq-classifier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+autoeq-core = { path = "../core" }
+autoeq-metadata = { path = "../metadata" }
+autoeq-presets = { path = "../presets" }
+
+[lints]
+workspace = true

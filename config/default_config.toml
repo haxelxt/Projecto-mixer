@@ -1,0 +1,16 @@
+# AutoEQ Default Configuration
+mode = "Auto"
+global_enabled = true
+intensity = 0.80
+auto_headroom = true
+clipping_protection = true
+pause_neutral_eq = true
+minimize_to_tray = true
+autostart_windows = false
+notifications_enabled = false
+enable_musicbrainz = false
+enable_lastfm = false
+lastfm_api_key = ""
+demo_spectrum_mode = false
+preferred_device_id = ""
+eq_apo_config_dir = ""

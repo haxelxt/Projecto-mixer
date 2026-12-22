@@ -1,0 +1,30 @@
+services:
+  autoeq-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: autoeq-dev
+    environment:
+      - DISPLAY=:99
+      - LIBGL_ALWAYS_SOFTWARE=1
+      - WINIT_UNIX_BACKEND=x11
+      - AUTOEQ_CONTAINER=1
+      - AUTOEQ_AUTORUN=${AUTOEQ_AUTORUN:-0}
+      - RUST_LOG=info,autoeq=debug
+      - CARGO_TARGET_DIR=/opt/autoeq-target
+    ports:
+      - "6080:6080"
+      - "5900:5900"
+    volumes:
+      - .:/workspace:cached
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-git:/usr/local/cargo/git
+      - autoeq-target:/opt/autoeq-target
+    shm_size: "1gb"
+    tty: true
+    stdin_open: true
+
+volumes:
+  cargo-registry:
+  cargo-git:
+  autoeq-target:

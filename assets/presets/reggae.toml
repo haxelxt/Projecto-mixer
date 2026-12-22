@@ -1,0 +1,8 @@
+id = "reggae"
+name = "Reggae"
+description = "Deep round dub bassline with crisp offbeat guitar skank."
+genres = ["reggae", "dub", "ska"]
+bands_db = [2.5, 2.8, 1.2, -0.8, 0.0, 0.8, 1.5, 1.5, 1.0, 0.5]
+preamp_db = -2.8
+recommended_intensity = 0.80
+version = 1

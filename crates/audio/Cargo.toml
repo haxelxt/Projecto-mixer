@@ -1,0 +1,19 @@
+[package]
+name = "autoeq-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+autoeq-core = { path = "../core" }
+autoeq-dsp = { path = "../dsp" }
+hound.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+winreg.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,8 @@
+id = "funk"
+name = "Funk"
+description = "Slap-bass snap, tight pocket groove, and bright horn stabs."
+genres = ["funk", "p-funk", "jazz-funk"]
+bands_db = [1.5, 2.0, 0.8, -0.5, 0.5, 1.5, 2.0, 2.0, 1.5, 0.8]
+preamp_db = -2.0
+recommended_intensity = 0.80
+version = 1

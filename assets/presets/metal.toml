@@ -1,0 +1,8 @@
+id = "metal"
+name = "Metal"
+description = "Controlled low end, tight palm-mute definition, and clear guitar attack."
+genres = ["metal"]
+bands_db = [1.5, 2.0, 0.0, -1.5, -1.0, 0.5, 2.5, 2.8, 1.8, 0.8]
+preamp_db = -2.8
+recommended_intensity = 0.80
+version = 1

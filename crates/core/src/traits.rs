@@ -1,0 +1,52 @@
+use crate::{AudioDeviceInfo, BackendStatus, EqCurve, Result, TrackInfo, TrackMetadataHint};
+use async_trait::async_trait;
+
+/// Abstraction over audio equalization backends (Equalizer APO on Windows,
+/// simulated backend in containers, or future Rust WASAPI/virtual DSP engine).
+#[async_trait]
+pub trait AudioBackend: Send + Sync {
+    fn name(&self) -> &str;
+
+    /// Checks environment availability, permissions, and current status.
+    async fn inspect_status(&self) -> Result<BackendStatus>;
+
+    /// Lists available audio output devices.
+    async fn list_devices(&self) -> Result<Vec<AudioDeviceInfo>>;
+
+    /// Applies an EQ curve (or neutral curve when bypassed).
+    async fn apply_curve(&self, curve: &EqCurve) -> Result<()>;
+
+    /// Restores a flat/neutral EQ configuration without deleting user backups.
+    async fn restore_neutral(&self) -> Result<()>;
+
+    /// Installs non-destructive include hook (e.g., Equalizer APO `Include: autoeq.txt`)
+    /// after backing up original config. Requires explicit user confirmation.
+    async fn setup_integration(&self) -> Result<BackendStatus>;
+}
+
+/// Abstraction over media playback detection (Windows GSMTC for Spotify Desktop,
+/// or simulated media source in tests / Docker containers).
+#[async_trait]
+pub trait MediaSource: Send + Sync {
+    fn name(&self) -> &str;
+
+    /// Fetches the current snapshot of Spotify playback and metadata.
+    async fn current_track(&self) -> Result<TrackInfo>;
+
+    /// Waits until a media event occurs or the fallback timeout expires.
+    async fn wait_for_change(&self, fallback_timeout: std::time::Duration) -> Result<()>;
+}
+
+/// Abstraction over genre/style metadata lookup providers
+/// (local knowledge base, MusicBrainz, Last.fm, SQLite cache).
+#[async_trait]
+pub trait MetadataProvider: Send + Sync {
+    fn name(&self) -> &str;
+
+    async fn lookup_track(
+        &self,
+        artist: &str,
+        title: &str,
+        album: Option<&str>,
+    ) -> Result<Option<TrackMetadataHint>>;
+}

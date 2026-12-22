@@ -1,0 +1,8 @@
+id = "punk"
+name = "Punk"
+description = "Raw midrange energy and punchy snare without shrill fatigue."
+genres = ["punk", "punk rock", "pop punk", "hardcore punk"]
+bands_db = [1.2, 1.8, 1.0, -0.5, 0.0, 1.2, 2.0, 1.5, 0.8, 0.0]
+preamp_db = -2.0
+recommended_intensity = 0.80
+version = 1

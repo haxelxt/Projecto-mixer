@@ -1,0 +1,8 @@
+id = "hip_hop"
+name = "Hip Hop"
+description = "Deep controlled sub-bass with clear snare snap and vocal articulation."
+genres = ["hip hop", "hip-hop", "boom bap"]
+bands_db = [2.8, 2.5, 1.0, -0.8, 0.0, 1.0, 1.5, 1.2, 1.0, 0.8]
+preamp_db = -2.8
+recommended_intensity = 0.80
+version = 1

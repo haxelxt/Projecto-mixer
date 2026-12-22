@@ -1,0 +1,8 @@
+id = "jazz"
+name = "Jazz"
+description = "Natural upright bass warmth, brass bloom, and delicate ride cymbals."
+genres = ["jazz", "bebop", "cool jazz", "fusion"]
+bands_db = [0.5, 1.2, 1.0, 0.5, 0.0, 0.5, 1.2, 1.5, 1.2, 0.8]
+preamp_db = -1.5
+recommended_intensity = 0.75
+version = 1

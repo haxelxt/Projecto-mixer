@@ -1,0 +1,8 @@
+id = "edm"
+name = "EDM"
+description = "Festival-ready kick weight and sparkling lead synths."
+genres = ["edm", "electro house", "big room", "progressive house"]
+bands_db = [2.8, 2.5, 0.5, -1.2, -0.5, 0.8, 1.8, 2.2, 2.0, 1.5]
+preamp_db = -2.8
+recommended_intensity = 0.80
+version = 1

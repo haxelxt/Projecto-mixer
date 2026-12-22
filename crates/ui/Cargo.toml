@@ -1,0 +1,21 @@
+[package]
+name = "autoeq-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+autoeq-audio = { path = "../audio" }
+autoeq-classifier = { path = "../classifier" }
+autoeq-core = { path = "../core" }
+autoeq-database = { path = "../database" }
+autoeq-dsp = { path = "../dsp" }
+autoeq-presets = { path = "../presets" }
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+rfd.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

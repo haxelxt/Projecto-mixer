@@ -1,0 +1,8 @@
+id = "house"
+name = "House"
+description = "Warm four-on-the-floor groove with smooth hi-hats and vocals."
+genres = ["house", "deep house", "tech house", "nu-disco"]
+bands_db = [2.2, 2.5, 1.0, -0.5, 0.0, 0.8, 1.5, 1.8, 1.5, 1.0]
+preamp_db = -2.5
+recommended_intensity = 0.80
+version = 1

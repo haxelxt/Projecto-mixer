@@ -1,0 +1,8 @@
+id = "hard_rock"
+name = "Hard Rock"
+description = "Tighter kick impact and forward upper-mid guitar bite."
+genres = ["hard rock", "arena rock"]
+bands_db = [1.5, 2.2, 0.8, -1.0, -0.8, 0.8, 2.5, 2.8, 1.5, 0.8]
+preamp_db = -2.8
+recommended_intensity = 0.80
+version = 1

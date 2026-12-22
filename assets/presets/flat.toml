@@ -1,0 +1,8 @@
+id = "flat"
+name = "Flat"
+description = "Neutral reference curve with zero coloration."
+genres = ["neutral", "reference", "flat"]
+bands_db = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+preamp_db = 0.0
+recommended_intensity = 1.0
+version = 1

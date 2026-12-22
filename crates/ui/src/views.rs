@@ -1,0 +1,1053 @@
+use crate::state::{AbSlot, AppCommand, NavTab, UiState};
+use crate::theme::*;
+use crate::widgets::{eq_curve_graph, spectrum_panel, ten_band_sliders};
+use autoeq_audio::TestSignalKind;
+use autoeq_classifier::ClassifierEngine;
+use autoeq_core::{EqCurve, OperatingMode, OverrideScope, PlaybackStatus};
+use autoeq_presets::Preset;
+use egui::{Color32, CornerRadius, RichText, Stroke, TextureHandle, Ui, Vec2};
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+
+pub fn format_time(secs: f64) -> String {
+    let total = secs.max(0.0).round() as u64;
+    let m = total / 60;
+    let s = total % 60;
+    format!("{m}:{s:02}")
+}
+
+pub fn render_now_playing_card(
+    ui: &mut Ui,
+    state: &UiState,
+    cover_texture: Option<&TextureHandle>,
+    cmd_tx: &Sender<AppCommand>,
+) {
+    card_frame().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+
+            // Album Art
+            let art_size = Vec2::splat(88.0);
+            if let Some(tex) = cover_texture {
+                ui.add(
+                    egui::Image::from_texture(tex)
+                        .fit_to_exact_size(art_size)
+                        .corner_radius(CornerRadius::same(8)),
+                );
+            } else {
+                let (rect, _) = ui.allocate_exact_size(art_size, egui::Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(rect, CornerRadius::same(8), BG_ELEVATED);
+                p.rect_stroke(
+                    rect,
+                    CornerRadius::same(8),
+                    Stroke::new(1.0, BORDER_SUBTLE),
+                    egui::StrokeKind::Inside,
+                );
+                p.circle_stroke(rect.center(), 24.0, Stroke::new(1.5, ACCENT_EMERALD));
+                p.circle_filled(rect.center(), 6.0, ACCENT_CYAN);
+            }
+
+            // Track Metadata & Classification
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    let title_text = if state.track.title.is_empty() {
+                        "No Active Spotify Track".to_string()
+                    } else {
+                        state.track.title.clone()
+                    };
+                    ui.label(
+                        RichText::new(title_text)
+                            .size(18.0)
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let conf_pct = (state.classification.confidence * 100.0).round() as u32;
+                        let badge_bg = if state.classification.is_conservative_fallback {
+                            Color32::from_rgb(56, 48, 28)
+                        } else {
+                            Color32::from_rgb(18, 56, 48)
+                        };
+                        egui::Frame::new()
+                            .fill(badge_bg)
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(egui::Margin::symmetric(8, 3))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} • {} ({conf_pct}%)",
+                                        state.classification.preset_name,
+                                        state.config.mode.label()
+                                    ))
+                                    .size(11.5)
+                                    .strong()
+                                    .color(ACCENT_EMERALD_BRIGHT),
+                                );
+                            });
+                    });
+                });
+
+                let subtitle = if state.track.artist.is_empty() && state.track.album.is_empty() {
+                    state.track.playback_status.label().to_string()
+                } else if state.track.album.is_empty() {
+                    state.track.artist.clone()
+                } else {
+                    format!("{}  •  {}", state.track.artist, state.track.album)
+                };
+                ui.label(RichText::new(subtitle).size(13.0).color(TEXT_SECONDARY));
+
+                ui.horizontal(|ui| {
+                    let genre_label = state
+                        .classification
+                        .subgenre
+                        .as_deref()
+                        .unwrap_or(&state.classification.primary_genre);
+                    ui.label(
+                        RichText::new(format!(
+                            "Genre: {genre_label}  •  Source: {}",
+                            state.classification.origin.label()
+                        ))
+                        .size(12.0)
+                        .color(ACCENT_CYAN),
+                    );
+                });
+
+                ui.label(
+                    RichText::new(&state.classification.reason)
+                        .size(11.5)
+                        .color(TEXT_MUTED),
+                );
+
+                // Progress bar
+                if state.track.duration_secs > 0.0 {
+                    let frac = (state.track.position_secs / state.track.duration_secs)
+                        .clamp(0.0, 1.0) as f32;
+                    ui.horizontal(|ui| {
+                        let bar_w = (ui.available_width() - 95.0).max(120.0);
+                        let (bar_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(bar_w, 6.0), egui::Sense::hover());
+                        let p = ui.painter();
+                        p.rect_filled(bar_rect, CornerRadius::same(3), BG_ELEVATED);
+                        let fill = egui::Rect::from_min_size(
+                            bar_rect.min,
+                            Vec2::new(bar_rect.width() * frac, bar_rect.height()),
+                        );
+                        p.rect_filled(fill, CornerRadius::same(3), ACCENT_EMERALD);
+
+                        ui.label(
+                            RichText::new(format!(
+                                "{} / {}",
+                                format_time(state.track.position_secs),
+                                format_time(state.track.duration_secs)
+                            ))
+                            .size(11.0)
+                            .monospace()
+                            .color(TEXT_SECONDARY),
+                        );
+                    });
+                }
+            });
+        });
+
+        if state.is_simulated_media && !state.sim_playlist_labels.is_empty() {
+            ui.add_space(6.0);
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Simulated Spotify Deck:")
+                        .size(11.5)
+                        .strong()
+                        .color(ACCENT_AMBER),
+                );
+                for (idx, label) in state.sim_playlist_labels.iter().enumerate() {
+                    if ui.small_button(label).clicked() {
+                        let _ = cmd_tx.send(AppCommand::SimulatedSelectTrack(idx));
+                    }
+                }
+            });
+        }
+    });
+}
+
+pub fn render_equalizer_section(
+    ui: &mut Ui,
+    state: &mut UiState,
+    cmd_tx: &Sender<AppCommand>,
+    show_spectrum: bool,
+) {
+    card_frame().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("10-Band Equalizer")
+                    .size(15.0)
+                    .strong()
+                    .color(TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Save Preset / Override").clicked() {
+                    state.save_preset_name = if !state.track.title.is_empty() {
+                        format!("{} - {}", state.track.artist, state.track.title)
+                    } else {
+                        "Custom Curve".to_string()
+                    };
+                    state.save_modal_open = true;
+                }
+                if ui.button("Reset").clicked() {
+                    let c = state.active_curve_mut();
+                    c.bands_db = [0.0; 10];
+                    c.preamp_db = 0.0;
+                    let snapshot = c.clone();
+                    let _ = cmd_tx.send(AppCommand::UpdateCurve(snapshot));
+                }
+
+                // A/B Compare controls
+                let is_b = state.active_slot == AbSlot::B;
+                if ui.selectable_label(is_b, "B").clicked() && !is_b {
+                    state.active_slot = AbSlot::B;
+                    let snapshot = state.active_curve().clone();
+                    let _ = cmd_tx.send(AppCommand::UpdateCurve(snapshot));
+                }
+                if ui.selectable_label(!is_b, "A").clicked() && is_b {
+                    state.active_slot = AbSlot::A;
+                    let snapshot = state.active_curve().clone();
+                    let _ = cmd_tx.send(AppCommand::UpdateCurve(snapshot));
+                }
+                if ui.small_button("A→B").clicked() {
+                    state.curve_b = state.curve_a.clone();
+                }
+                ui.label(RichText::new("Compare:").size(11.5).color(TEXT_MUTED));
+            });
+        });
+
+        ui.add_space(6.0);
+
+        let ref_curve = match state.active_slot {
+            AbSlot::A => Some(state.curve_b.clone()),
+            AbSlot::B => Some(state.curve_a.clone()),
+        };
+
+        let mut curve_copy = state.active_curve().clone();
+        let graph_changed = eq_curve_graph(ui, &mut curve_copy, ref_curve.as_ref(), 180.0);
+
+        if show_spectrum {
+            ui.add_space(6.0);
+            spectrum_panel(ui, &state.spectrum, 74.0);
+        }
+
+        ui.add_space(8.0);
+        let sliders_changed = ten_band_sliders(ui, &mut curve_copy);
+
+        ui.add_space(6.0);
+        let mut preamp_changed = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Preamp:").size(12.0).color(TEXT_SECONDARY));
+            if ui
+                .add(
+                    egui::Slider::new(&mut curve_copy.preamp_db, -12.0..=12.0)
+                        .suffix(" dB")
+                        .step_by(0.1),
+                )
+                .changed()
+            {
+                preamp_changed = true;
+            }
+            if ui
+                .checkbox(&mut curve_copy.auto_headroom, "Auto Headroom")
+                .changed()
+            {
+                preamp_changed = true;
+            }
+            if ui
+                .checkbox(&mut curve_copy.clipping_protection, "Clipping Protection")
+                .changed()
+            {
+                preamp_changed = true;
+            }
+        });
+
+        if graph_changed || sliders_changed || preamp_changed {
+            *state.active_curve_mut() = curve_copy.clone();
+            if state.config.mode != OperatingMode::Manual {
+                state.config.mode = OperatingMode::Manual;
+                let _ = cmd_tx.send(AppCommand::SetMode(OperatingMode::Manual));
+            }
+            let _ = cmd_tx.send(AppCommand::UpdateCurve(curve_copy));
+        }
+    });
+}
+
+pub fn render_dashboard(
+    ui: &mut Ui,
+    state: &mut UiState,
+    cover_texture: Option<&TextureHandle>,
+    cmd_tx: &Sender<AppCommand>,
+) {
+    render_now_playing_card(ui, state, cover_texture, cmd_tx);
+    ui.add_space(10.0);
+    render_equalizer_section(ui, state, cmd_tx, true);
+}
+
+pub fn render_presets_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
+    card_frame().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Preset Library ({})", state.presets.len()))
+                    .size(16.0)
+                    .strong()
+                    .color(TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Export Selected").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("TOML Preset", &["toml"])
+                        .add_filter("JSON Preset", &["json"])
+                        .set_file_name(format!("{}.toml", state.classification.preset_id))
+                        .save_file()
+                {
+                    let _ = cmd_tx.send(AppCommand::ExportPresetPath {
+                        preset_id: state.classification.preset_id.clone(),
+                        path,
+                    });
+                }
+                if ui.button("Import Preset...").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Preset", &["toml", "json"])
+                        .pick_file()
+                {
+                    let _ = cmd_tx.send(AppCommand::ImportPresetPath(path));
+                }
+            });
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Search:");
+            ui.text_edit_singleline(&mut state.preset_search);
+        });
+        ui.add_space(8.0);
+
+        let needle = state.preset_search.trim().to_lowercase();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for preset in &state.presets {
+                if !needle.is_empty()
+                    && !preset.name.to_lowercase().contains(&needle)
+                    && !preset
+                        .genres
+                        .iter()
+                        .any(|g| g.to_lowercase().contains(&needle))
+                {
+                    continue;
+                }
+                let is_active = state.classification.preset_id == preset.id;
+                egui::Frame::new()
+                    .fill(if is_active {
+                        Color32::from_rgb(18, 52, 46)
+                    } else {
+                        BG_ELEVATED
+                    })
+                    .stroke(Stroke::new(
+                        1.0,
+                        if is_active {
+                            ACCENT_EMERALD
+                        } else {
+                            BORDER_SUBTLE
+                        },
+                    ))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new(&preset.name)
+                                        .size(14.0)
+                                        .strong()
+                                        .color(TEXT_PRIMARY),
+                                );
+                                ui.label(
+                                    RichText::new(&preset.description)
+                                        .size(11.5)
+                                        .color(TEXT_SECONDARY),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Genres: {}  •  Preamp: {:+.1} dB  •  Intensity: {:.0}%",
+                                        preset.genres.join(", "),
+                                        preset.preamp_db,
+                                        preset.recommended_intensity * 100.0
+                                    ))
+                                    .size(11.0)
+                                    .color(TEXT_MUTED),
+                                );
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Apply").clicked() {
+                                        let _ = cmd_tx
+                                            .send(AppCommand::SelectPreset(preset.id.clone()));
+                                    }
+                                },
+                            );
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+        });
+    });
+}
+
+pub fn render_artists_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
+    let kb = ClassifierEngine::new();
+    let artists = kb.knowledge_base().all_known_artists();
+
+    card_frame().show(ui, |ui| {
+        ui.label(
+            RichText::new("Known Artists & Reference Rules")
+                .size(16.0)
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.label(
+            RichText::new(
+                "Built-in artist defaults and song-level exceptions. Custom overrides always take higher priority.",
+            )
+            .size(12.0)
+            .color(TEXT_SECONDARY),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Filter artist:");
+            ui.text_edit_singleline(&mut state.artist_search);
+        });
+        ui.add_space(8.0);
+
+        let filter = state.artist_search.trim().to_lowercase();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (artist, rule) in artists {
+                if !filter.is_empty() && !artist.contains(&filter) {
+                    continue;
+                }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(artist.to_uppercase())
+                            .size(12.5)
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "{} / {}",
+                            rule.primary_genre,
+                            rule.subgenre.as_deref().unwrap_or("-")
+                        ))
+                        .size(12.0)
+                        .color(ACCENT_CYAN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button(format!("Apply {}", rule.default_preset_id))
+                            .clicked()
+                        {
+                            let _ = cmd_tx
+                                .send(AppCommand::SelectPreset(rule.default_preset_id.clone()));
+                        }
+                    });
+                });
+                ui.separator();
+            }
+        });
+    });
+}
+
+pub fn render_library_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
+    card_frame().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Personal Music Library & Overrides")
+                    .size(16.0)
+                    .strong()
+                    .color(TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Delete All Personal Data").clicked() {
+                    let _ = cmd_tx.send(AppCommand::WipePersonalData);
+                }
+                if ui.button("Export Personal Data (JSON)").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("JSON", &["json"])
+                        .set_file_name("autoeq_personal_data.json")
+                        .save_file()
+                {
+                    let _ = cmd_tx.send(AppCommand::ExportPersonalData(path));
+                }
+            });
+        });
+
+        ui.add_space(8.0);
+        if state.overrides.is_empty() {
+            ui.label(
+                RichText::new(
+                    "No personal overrides saved yet. Use 'Save Preset / Override' on the Equalizer to bind curves to tracks, albums, artists, genres, or audio devices.",
+                )
+                .size(12.5)
+                .color(TEXT_SECONDARY),
+            );
+        } else {
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                for ov in &state.overrides {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("[{}]", ov.scope.label()))
+                                .size(11.5)
+                                .strong()
+                                .color(ACCENT_EMERALD_BRIGHT),
+                        );
+                        ui.label(
+                            RichText::new(&ov.display_label)
+                                .size(12.5)
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            RichText::new(
+                                ov.preset_id
+                                    .as_deref()
+                                    .map(|p| format!("Preset: {p}"))
+                                    .unwrap_or_else(|| "Custom Curve".to_string()),
+                            )
+                            .size(12.0)
+                            .color(ACCENT_CYAN),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Delete").clicked() {
+                                let _ = cmd_tx.send(AppCommand::DeleteOverride {
+                                    scope: ov.scope,
+                                    match_key: ov.match_key.clone(),
+                                });
+                            }
+                        });
+                    });
+                    ui.separator();
+                }
+            });
+        }
+
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new(format!(
+                "Local Preference Learning Events ({})",
+                state.preference_events.len()
+            ))
+            .size(14.0)
+            .strong()
+            .color(TEXT_PRIMARY),
+        );
+        ui.label(
+            RichText::new("Stored strictly locally in SQLite; never uploaded.")
+                .size(11.5)
+                .color(TEXT_MUTED),
+        );
+    });
+}
+
+pub fn render_devices_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
+    card_frame().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Audio Backend & Devices")
+                    .size(16.0)
+                    .strong()
+                    .color(TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Refresh").clicked() {
+                    let _ = cmd_tx.send(AppCommand::RefreshBackend);
+                }
+                if ui.button("Restore Neutral EQ").clicked() {
+                    let _ = cmd_tx.send(AppCommand::RestoreNeutral);
+                }
+                if ui.button("Setup Equalizer APO Integration").clicked() {
+                    let _ = cmd_tx.send(AppCommand::SetupAudioIntegration);
+                }
+            });
+        });
+
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(format!("Backend: {}", state.backend_status.backend_name))
+                .size(13.0)
+                .strong()
+                .color(ACCENT_CYAN),
+        );
+
+        if let Some(warn) = &state.backend_status.warning_message {
+            egui::Frame::new()
+                .fill(Color32::from_rgb(48, 39, 20))
+                .stroke(Stroke::new(1.0, ACCENT_AMBER))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(warn).size(12.0).color(TEXT_PRIMARY));
+                });
+        }
+
+        if let Some(err) = &state.backend_status.last_error {
+            ui.label(RichText::new(format!("Last error: {err}")).color(ACCENT_RED));
+        }
+
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new("Detected Output Endpoints")
+                .size(14.0)
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        for dev in &state.devices {
+            egui::Frame::new()
+                .fill(BG_ELEVATED)
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&dev.name).strong().color(TEXT_PRIMARY));
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} Hz • {} ch • Default: {} • APO Hooked: {}",
+                                    dev.sample_rate_hz,
+                                    dev.channels,
+                                    if dev.is_default { "Yes" } else { "No" },
+                                    if dev.apo_hooked { "Yes" } else { "Unknown/No" }
+                                ))
+                                .size(11.5)
+                                .color(TEXT_SECONDARY),
+                            );
+                        });
+                    });
+                });
+            ui.add_space(4.0);
+        }
+    });
+}
+
+pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
+    card_frame().show(ui, |ui| {
+        ui.label(
+            RichText::new("Application Settings")
+                .size(16.0)
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.add_space(8.0);
+
+        let mut changed = false;
+        changed |= ui
+            .checkbox(
+                &mut state.config.pause_neutral_eq,
+                "Restore neutral EQ when Spotify is paused or closed",
+            )
+            .changed();
+        changed |= ui
+            .checkbox(
+                &mut state.config.minimize_to_tray,
+                "Minimize to Windows system tray on close",
+            )
+            .changed();
+        changed |= ui
+            .checkbox(
+                &mut state.config.autostart_windows,
+                "Launch AutoEQ automatically at Windows sign-in",
+            )
+            .changed();
+        changed |= ui
+            .checkbox(
+                &mut state.config.demo_spectrum_mode,
+                "Demo Spectrum Mode (explicitly displays simulated spectrum bars)",
+            )
+            .changed();
+
+        ui.separator();
+        ui.label(
+            RichText::new("Optional External Metadata Providers")
+                .size(14.0)
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        changed |= ui
+            .checkbox(
+                &mut state.config.enable_musicbrainz,
+                "Enable MusicBrainz genre lookup (max 1 req/s, cached locally)",
+            )
+            .changed();
+        changed |= ui
+            .checkbox(
+                &mut state.config.enable_lastfm,
+                "Enable Last.fm tag lookup (requires personal API key)",
+            )
+            .changed();
+
+        ui.horizontal(|ui| {
+            ui.label("Last.fm API Key:");
+            if ui
+                .add(egui::TextEdit::singleline(&mut state.config.lastfm_api_key).password(true))
+                .changed()
+            {
+                changed = true;
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Custom Equalizer APO config folder (optional):");
+            if ui
+                .text_edit_singleline(&mut state.config.eq_apo_config_dir)
+                .changed()
+            {
+                changed = true;
+            }
+        });
+
+        if changed {
+            let _ = cmd_tx.send(AppCommand::UpdateConfig(state.config.clone()));
+        }
+    });
+}
+
+pub fn render_diagnostics_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        // Local File DSP Tester (for container & Windows DSP verification)
+        card_frame().show(ui, |ui| {
+            ui.label(
+                RichText::new("Local Audio File DSP Tester (Real Biquad + RustFFT)")
+                    .size(15.0)
+                    .strong()
+                    .color(ACCENT_EMERALD_BRIGHT),
+            );
+            ui.label(
+                RichText::new(
+                    "Test AutoEQ's real 10-band IIR cascade, headroom compensation, and FFT spectrum analyzer on local .wav files or generated signals (ideal inside Docker).",
+                )
+                .size(12.0)
+                .color(TEXT_SECONDARY),
+            );
+            ui.add_space(6.0);
+
+            ui.horizontal(|ui| {
+                ui.label("Test Signal:");
+                for kind in [
+                    TestSignalKind::MultiBandMusicSim,
+                    TestSignalKind::PinkishNoise,
+                    TestSignalKind::LowMidHighSweep,
+                ] {
+                    ui.selectable_value(&mut state.test_signal_kind, kind, kind.label());
+                }
+            });
+
+            if ui.button("Generate & Process Test WAV Now").clicked() {
+                let _ = cmd_tx.send(AppCommand::GenerateAndRunTestWav {
+                    kind: state.test_signal_kind,
+                });
+            }
+
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Input WAV:");
+                ui.text_edit_singleline(&mut state.local_wav_input);
+                if ui.small_button("Browse...").clicked()
+                    && let Some(p) = rfd::FileDialog::new()
+                        .add_filter("WAV Audio", &["wav"])
+                        .pick_file()
+                {
+                    state.local_wav_input = p.display().to_string();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Output WAV (optional):");
+                ui.text_edit_singleline(&mut state.local_wav_output);
+            });
+            if ui.button("Process Local WAV with Active EQ").clicked()
+                && !state.local_wav_input.trim().is_empty()
+            {
+                let out = if state.local_wav_output.trim().is_empty() {
+                    None
+                } else {
+                    Some(PathBuf::from(state.local_wav_output.trim()))
+                };
+                let _ = cmd_tx.send(AppCommand::RunLocalFileDsp {
+                    input_path: PathBuf::from(state.local_wav_input.trim()),
+                    output_path: out,
+                });
+            }
+
+            if let Some(report) = &state.local_dsp_report {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Processed {} ({} Hz, {} ch, {:.2}s) — Preamp: {:+.2} dB — In RMS/Peak: {:.1}/{:.1} dBFS — Out RMS/Peak: {:.1}/{:.1} dBFS — Clipped: {}",
+                        report.input_path,
+                        report.sample_rate_hz,
+                        report.channels,
+                        report.duration_secs,
+                        report.metrics.applied_preamp_db,
+                        report.metrics.input_rms_dbfs,
+                        report.metrics.input_peak_dbfs,
+                        report.metrics.output_rms_dbfs,
+                        report.metrics.output_peak_dbfs,
+                        report.metrics.clipped_samples,
+                    ))
+                    .size(11.5)
+                    .monospace()
+                    .color(ACCENT_CYAN),
+                );
+            }
+        });
+
+        ui.add_space(8.0);
+        card_frame().show(ui, |ui| {
+            ui.label(
+                RichText::new("Active Equalizer APO Output Preview")
+                    .size(14.5)
+                    .strong()
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut state.apo_preview.clone())
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(4),
+            );
+        });
+
+        ui.add_space(8.0);
+        card_frame().show(ui, |ui| {
+            ui.label(
+                RichText::new("Diagnostic Event Log")
+                    .size(14.5)
+                    .strong()
+                    .color(TEXT_PRIMARY),
+            );
+            egui::ScrollArea::vertical()
+                .max_height(220.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in &state.logs {
+                        ui.label(RichText::new(line).size(11.0).monospace().color(TEXT_SECONDARY));
+                    }
+                });
+        });
+    });
+}
+
+pub fn render_save_modal(ctx: &egui::Context, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
+    if !state.save_modal_open {
+        return;
+    }
+    egui::Window::new("Save Preset / Personal Override")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.label("Preset / Profile Name:");
+            ui.text_edit_singleline(&mut state.save_preset_name);
+            ui.add_space(6.0);
+            ui.label("Bind Override Scope:");
+            ui.horizontal(|ui| {
+                for scope in [
+                    OverrideScope::Track,
+                    OverrideScope::Album,
+                    OverrideScope::Artist,
+                    OverrideScope::Genre,
+                    OverrideScope::Device,
+                ] {
+                    ui.selectable_value(&mut state.save_override_scope, scope, scope.label());
+                }
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Save Preset Only").clicked() {
+                    let preset =
+                        build_preset_from_curve(&state.save_preset_name, state.active_curve());
+                    let _ = cmd_tx.send(AppCommand::SaveUserPreset(preset));
+                    state.save_modal_open = false;
+                }
+                if ui.button("Save & Bind Override").clicked() {
+                    let preset =
+                        build_preset_from_curve(&state.save_preset_name, state.active_curve());
+                    let preset_id = preset.id.clone();
+                    let _ = cmd_tx.send(AppCommand::SaveUserPreset(preset));
+
+                    let (match_key, label) = match state.save_override_scope {
+                        OverrideScope::Track => (
+                            state.track.canonical_key(),
+                            format!("{} - {}", state.track.artist, state.track.title),
+                        ),
+                        OverrideScope::Album => (
+                            state.track.album.trim().to_lowercase(),
+                            state.track.album.clone(),
+                        ),
+                        OverrideScope::Artist => (
+                            state.track.artist.trim().to_lowercase(),
+                            state.track.artist.clone(),
+                        ),
+                        OverrideScope::Genre => (
+                            state.classification.primary_genre.trim().to_lowercase(),
+                            state.classification.primary_genre.clone(),
+                        ),
+                        OverrideScope::Device => (
+                            state
+                                .backend_status
+                                .active_device_name
+                                .clone()
+                                .unwrap_or_else(|| "default".to_string())
+                                .to_lowercase(),
+                            state
+                                .backend_status
+                                .active_device_name
+                                .clone()
+                                .unwrap_or_else(|| "Default Device".to_string()),
+                        ),
+                    };
+
+                    if !match_key.is_empty() && match_key != "::" {
+                        let _ = cmd_tx.send(AppCommand::SaveOverride {
+                            scope: state.save_override_scope,
+                            match_key,
+                            display_label: label,
+                            preset_id: Some(preset_id),
+                            custom_curve: Some(state.active_curve().clone()),
+                        });
+                    }
+                    state.save_modal_open = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    state.save_modal_open = false;
+                }
+            });
+        });
+}
+
+pub fn render_wizard_modal(ctx: &egui::Context, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
+    if !state.wizard_open {
+        return;
+    }
+    egui::Window::new("AutoEQ First-Run Setup")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.label(
+                RichText::new("Audio Backend Integration")
+                    .size(15.0)
+                    .strong()
+                    .color(ACCENT_EMERALD_BRIGHT),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                "AutoEQ uses Equalizer APO on Windows via a dedicated 'Include: autoeq.txt' directive. \
+                 Your existing config.txt is backed up as 'config.txt.autoeq.bak' before any edit.",
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Note: Equalizer APO applies to all system audio on the selected output device.",
+                )
+                .color(ACCENT_AMBER),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Configure Integration Safely").clicked() {
+                    let _ = cmd_tx.send(AppCommand::SetupAudioIntegration);
+                    state.config.first_run_completed = true;
+                    let _ = cmd_tx.send(AppCommand::UpdateConfig(state.config.clone()));
+                    state.wizard_open = false;
+                }
+                if ui.button("Later / Continue").clicked() {
+                    state.config.first_run_completed = true;
+                    let _ = cmd_tx.send(AppCommand::UpdateConfig(state.config.clone()));
+                    state.wizard_open = false;
+                }
+            });
+        });
+}
+
+fn build_preset_from_curve(name: &str, curve: &EqCurve) -> Preset {
+    let clean_name = if name.trim().is_empty() {
+        "Custom Curve"
+    } else {
+        name.trim()
+    };
+    let id: String = clean_name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    Preset {
+        id: format!("user_{}", id.trim_matches('_')),
+        name: clean_name.to_string(),
+        description: "User-saved custom curve".to_string(),
+        genres: vec!["custom".to_string()],
+        bands_db: curve.bands_db,
+        preamp_db: curve.preamp_db,
+        recommended_intensity: curve.intensity,
+        version: 1,
+        is_builtin: false,
+    }
+}
+
+pub fn card_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(BG_CARD)
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(14))
+}
+
+pub fn spotify_dot_color(status: PlaybackStatus) -> Color32 {
+    match status {
+        PlaybackStatus::Playing => ACCENT_EMERALD_BRIGHT,
+        PlaybackStatus::Paused => ACCENT_AMBER,
+        PlaybackStatus::Stopped | PlaybackStatus::Closed | PlaybackStatus::Unknown => TEXT_MUTED,
+    }
+}
+
+pub fn render_sidebar(ui: &mut Ui, state: &mut UiState) {
+    ui.vertical(|ui| {
+        ui.add_space(6.0);
+        for tab in NavTab::ALL {
+            let selected = state.active_tab == tab;
+            let fill = if selected {
+                Color32::from_rgba_unmultiplied(16, 185, 129, 28)
+            } else {
+                Color32::TRANSPARENT
+            };
+            let stroke = if selected {
+                Stroke::new(1.0, ACCENT_EMERALD)
+            } else {
+                Stroke::NONE
+            };
+            let resp =
+                egui::Frame::new()
+                    .fill(fill)
+                    .stroke(stroke)
+                    .corner_radius(CornerRadius::same(7))
+                    .inner_margin(egui::Margin::symmetric(10, 7))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(tab.label()).size(13.0).strong().color(
+                            if selected {
+                                ACCENT_EMERALD_BRIGHT
+                            } else {
+                                TEXT_SECONDARY
+                            },
+                        ));
+                    })
+                    .response
+                    .interact(egui::Sense::click());
+            if resp.clicked() {
+                state.active_tab = tab;
+            }
+        }
+    });
+}

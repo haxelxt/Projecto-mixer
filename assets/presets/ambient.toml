@@ -1,0 +1,8 @@
+id = "ambient"
+name = "Ambient"
+description = "Spacious pads, smooth low-end warmth, and non-fatiguing treble."
+genres = ["ambient", "drone", "chillout", "downtempo"]
+bands_db = [1.5, 1.5, 0.8, 0.0, -0.5, 0.0, 0.8, 1.2, 1.5, 1.2]
+preamp_db = -1.5
+recommended_intensity = 0.75
+version = 1

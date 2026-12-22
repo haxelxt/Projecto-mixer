@@ -1,0 +1,8 @@
+id = "thrash_metal"
+name = "Thrash Metal"
+description = "Fast transient clarity, defined riffing guitars, and tight sub-bass."
+genres = ["thrash metal", "speed metal"]
+bands_db = [1.0, 2.0, -0.5, -1.8, -1.2, 0.8, 2.8, 3.0, 1.8, 0.5]
+preamp_db = -3.0
+recommended_intensity = 0.80
+version = 1

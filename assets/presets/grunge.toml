@@ -1,0 +1,8 @@
+id = "grunge"
+name = "Grunge"
+description = "Thick low-mid guitar weight with clear vocal grit."
+genres = ["grunge", "post-grunge"]
+bands_db = [1.5, 2.2, 1.5, 0.2, -0.5, 1.0, 1.8, 1.5, 0.5, 0.0]
+preamp_db = -2.2
+recommended_intensity = 0.80
+version = 1

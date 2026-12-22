@@ -1,0 +1,8 @@
+id = "black_metal"
+name = "Black Metal"
+description = "Tames harsh treble fizz while adding body to guitars and kick."
+genres = ["black metal", "atmospheric black metal"]
+bands_db = [1.5, 2.0, 1.2, 0.0, -0.5, 0.5, 1.0, -1.0, -1.8, -1.5]
+preamp_db = -2.0
+recommended_intensity = 0.75
+version = 1

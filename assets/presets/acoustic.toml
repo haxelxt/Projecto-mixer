@@ -1,0 +1,8 @@
+id = "acoustic"
+name = "Acoustic"
+description = "Natural string resonance, wooden body warmth, and delicate harmonics."
+genres = ["acoustic", "acoustic rock", "folk", "singer-songwriter"]
+bands_db = [0.2, 0.8, 1.0, 0.0, 0.5, 1.2, 1.8, 2.0, 1.5, 1.0]
+preamp_db = -2.0
+recommended_intensity = 0.80
+version = 1

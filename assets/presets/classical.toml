@@ -1,0 +1,8 @@
+id = "classical"
+name = "Classical"
+description = "Transparent acoustic timbre with gentle string and hall air."
+genres = ["classical", "chamber music", "baroque", "romantic"]
+bands_db = [0.5, 0.8, 0.5, 0.0, 0.0, 0.2, 0.8, 1.2, 1.5, 1.2]
+preamp_db = -1.5
+recommended_intensity = 0.70
+version = 1
