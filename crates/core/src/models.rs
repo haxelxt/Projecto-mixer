@@ -176,6 +176,7 @@ pub enum ClassificationOrigin {
     LocalAudioAnalysis = 7,
     /// 8. Neutral fallback
     NeutralFallback = 8,
+    MetadataEq = 9,
 }
 
 impl ClassificationOrigin {
@@ -189,6 +190,7 @@ impl ClassificationOrigin {
             Self::GenreRule => "Genre Classification",
             Self::LocalAudioAnalysis => "Local Audio Analysis",
             Self::NeutralFallback => "Neutral Fallback",
+            Self::MetadataEq => "Metadata EQ",
         }
     }
 }

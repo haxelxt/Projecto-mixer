@@ -21,6 +21,21 @@ pub struct Preset {
 }
 
 impl Preset {
+    pub fn export_to_file(&self, path: &Path) -> Result<()> {
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let content = if ext == "json" {
+            self.to_json_string()?
+        } else {
+            self.to_toml_string()?
+        };
+        std::fs::write(path, content)?;
+        Ok(())
+    }
+
     pub fn to_eq_curve(&self, override_intensity: Option<f32>) -> EqCurve {
         EqCurve {
             bands_db: self.bands_db,
@@ -244,18 +259,7 @@ impl PresetLibrary {
         let preset = self
             .get(id)
             .ok_or_else(|| AutoEqError::InvalidPreset(format!("Unknown preset '{id}'")))?;
-        let ext = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-        let content = if ext == "json" {
-            preset.to_json_string()?
-        } else {
-            preset.to_toml_string()?
-        };
-        std::fs::write(path, content)?;
-        Ok(())
+        preset.export_to_file(path)
     }
 }
 

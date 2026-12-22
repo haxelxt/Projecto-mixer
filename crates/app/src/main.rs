@@ -1,14 +1,15 @@
+mod metadata_agent;
 use autoeq_audio::{
     SimulatedAudioBackend, apo_format::format_equalizer_apo_config, generate_test_wav,
     process_wav_with_curve,
 };
 use autoeq_classifier::ClassifierEngine;
 use autoeq_core::{
-    AppConfig, AudioBackend, ClassificationResult, EqCurve, MediaSource, MetadataProvider,
-    OperatingMode, OverrideScope, PlaybackStatus, SpectrumSnapshot, TrackInfo, UserOverride,
+    AppConfig, AudioBackend, ClassificationResult, EqCurve, MediaSource, OperatingMode,
+    OverrideScope, PlaybackStatus, SpectrumSnapshot, TrackInfo, UserOverride,
 };
 use autoeq_database::Database;
-use autoeq_metadata::{LastFmProvider, MusicBrainzProvider};
+
 use autoeq_platform_windows::{
     AppPaths, SingleInstanceGuard, TrayAction, TrayController, is_autostart_enabled, set_autostart,
 };
@@ -141,6 +142,7 @@ fn main() -> eframe::Result<()> {
 
     let worker_paths = paths.clone();
     let worker_config = config.clone();
+    let worker_overrides = overrides.clone();
     let worker_db = Arc::clone(&db);
     let worker_backend = Arc::clone(&audio_backend);
     let worker_event_tx = event_tx.clone();
@@ -156,6 +158,7 @@ fn main() -> eframe::Result<()> {
             worker_config,
             worker_presets,
             worker_db,
+            worker_overrides,
             media_source,
             sim_controller,
             worker_playlist,
@@ -289,6 +292,7 @@ async fn run_background_worker(
     mut config: AppConfig,
     mut presets: PresetLibrary,
     db: Arc<Database>,
+    mut overrides: Vec<UserOverride>,
     media: Arc<dyn MediaSource>,
     sim_controller: Option<SimulatedMediaController>,
     sim_playlist: Vec<TrackInfo>,
@@ -297,6 +301,9 @@ async fn run_background_worker(
     event_tx: Sender<RuntimeUiEvent>,
 ) {
     let classifier = ClassifierEngine::new();
+    let mut agent = metadata_agent::Agent::default();
+    let mut current = ClassificationResult::default();
+    let mut user_edited = false;
     let mut manual_curve = EqCurve {
         intensity: config.intensity,
         auto_headroom: config.auto_headroom,
@@ -325,10 +332,14 @@ async fn run_background_worker(
     refresh_backend(Arc::clone(&backend), event_tx.clone(), active_curve.clone());
 
     loop {
+        // Coalesce slider updates into one settings write per media tick.
+        let mut settings_dirty = false;
         // Drain pending UI commands non-blockingly
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 UiCommand::UpdateCurve(c) => {
+                    user_edited |= c.bands_db != active_curve.bands_db
+                        || c.preamp_db != active_curve.preamp_db;
                     manual_curve = c.clamped();
                     active_curve = manual_curve.clone();
                     config.intensity = active_curve.intensity;
@@ -352,12 +363,14 @@ async fn run_background_worker(
                 }
                 UiCommand::SetGlobalEnabled(enabled) => {
                     config.global_enabled = enabled;
+                    last_track_key.clear();
                     let _ = config.save_to_file(&paths.config_file);
                     active_curve.bypass = !enabled || config.mode == OperatingMode::Bypass;
                     apply_and_notify(&backend, &event_tx, &active_curve).await;
                 }
                 UiCommand::SelectPreset(id) => {
                     if let Some(p) = presets.get(&id) {
+                        user_edited = true;
                         manual_curve = p.to_eq_curve(Some(config.intensity));
                         manual_curve.auto_headroom = config.auto_headroom;
                         manual_curve.clipping_protection = config.clipping_protection;
@@ -412,10 +425,10 @@ async fn run_background_worker(
                         });
                     } else {
                         last_track_key.clear();
-                        let overrides = db.list_overrides().unwrap_or_default();
+                        overrides = db.list_overrides().unwrap_or_default();
                         let preference_events = db.list_preference_events().unwrap_or_default();
                         let _ = event_tx.send(RuntimeUiEvent::OverridesUpdated {
-                            overrides,
+                            overrides: overrides.clone(),
                             preference_events,
                         });
                         let _ = event_tx.send(RuntimeUiEvent::Toast {
@@ -431,10 +444,10 @@ async fn run_background_worker(
                 UiCommand::DeleteOverride { scope, match_key } => {
                     let _ = db.delete_override(scope, &match_key);
                     last_track_key.clear();
-                    let overrides = db.list_overrides().unwrap_or_default();
+                    overrides = db.list_overrides().unwrap_or_default();
                     let preference_events = db.list_preference_events().unwrap_or_default();
                     let _ = event_tx.send(RuntimeUiEvent::OverridesUpdated {
-                        overrides,
+                        overrides: overrides.clone(),
                         preference_events,
                     });
                 }
@@ -456,8 +469,8 @@ async fn run_background_worker(
                         }
                     }
                 }
-                UiCommand::ExportPresetPath { preset_id, path } => {
-                    match presets.export_to_file(&preset_id, &path) {
+                UiCommand::ExportPresetPath { preset, path } => {
+                    match preset.export_to_file(&path) {
                         Ok(()) => {
                             let _ = event_tx.send(RuntimeUiEvent::Toast {
                                 message: format!("Exported preset to {}", path.display()),
@@ -508,8 +521,21 @@ async fn run_background_worker(
                     {
                         let _ = set_autostart(new_cfg.autostart_windows);
                     }
+                    if new_cfg.metadata_eq != config.metadata_eq
+                        || new_cfg.intensity != config.intensity
+                    {
+                        last_track_key.clear();
+                    }
+                    if new_cfg.collect_metadata != config.collect_metadata
+                        || new_cfg.enable_musicbrainz != config.enable_musicbrainz
+                        || new_cfg.enable_lastfm != config.enable_lastfm
+                        || new_cfg.lastfm_api_key != config.lastfm_api_key
+                    {
+                        agent.reset_providers();
+                        last_track_key.clear();
+                    }
                     config = new_cfg;
-                    let _ = config.save_to_file(&paths.config_file);
+                    settings_dirty = true;
                 }
                 UiCommand::ExportPersonalData(path) => match db.export_all_json() {
                     Ok(json) => {
@@ -533,7 +559,14 @@ async fn run_background_worker(
                     }
                 },
                 UiCommand::WipePersonalData => {
-                    let _ = db.wipe_all_personal_data();
+                    if let Err(err) = agent.wipe(&db) {
+                        let _ = event_tx.send(RuntimeUiEvent::Toast {
+                            message: err.to_string(),
+                            is_error: true,
+                        });
+                        continue;
+                    }
+                    overrides.clear();
                     last_track_key.clear();
                     let _ = event_tx.send(RuntimeUiEvent::OverridesUpdated {
                         overrides: Vec::new(),
@@ -605,116 +638,110 @@ async fn run_background_worker(
             }
         }
 
+        if settings_dirty && let Err(err) = config.save_to_file(&paths.config_file) {
+            let _ = event_tx.send(RuntimeUiEvent::Toast {
+                message: format!("Could not save settings: {err}"),
+                is_error: true,
+            });
+        }
+
         // Poll / react to media state
         if let Ok(track) = media.current_track().await {
             let track_key = format!(
-                "{}|{}|{:?}",
+                "{}|{}|{:?}|{:?}",
                 track.canonical_key(),
                 track.album,
-                track.is_podcast
+                track.is_podcast,
+                track.is_advertisement
             );
             let status_changed = track.playback_status != last_status;
             let track_changed = track_key != last_track_key;
 
-            if track_changed || status_changed {
+            agent.observe(&track, &config, &db);
+            let enriched = agent.poll();
+            if track_changed {
+                user_edited = false;
+            }
+            if track_changed || status_changed || enriched {
                 last_track_key = track_key;
                 last_status = track.playback_status;
+                // Keep local and remote evidence independent. Otherwise a matching
+                // provider tag would replace the local genre before blending.
+                let hint = agent.hint.as_ref();
+                let mut classification = if config.metadata_eq.enabled
+                    && !matches!(config.mode, OperatingMode::Manual | OperatingMode::Bypass)
+                {
+                    classifier.local_context(&track, &overrides, &presets)
+                } else {
+                    classifier.classify(&track, &overrides, hint, None, &presets)
+                };
+                let generated = autoeq_classifier::metadata_eq::calculate(
+                    &track,
+                    &mut classification,
+                    hint,
+                    &config,
+                );
 
-                let overrides = db.list_overrides().unwrap_or_default();
-                let mut external_hint = None;
+                let changed = classification != current;
+                current = classification;
+                if track_changed
+                    || status_changed
+                    || (enriched
+                        && !user_edited
+                        && config.global_enabled
+                        && matches!(
+                            config.mode,
+                            OperatingMode::Auto | OperatingMode::Personal | OperatingMode::Adaptive
+                        ))
+                {
+                    let should_neutralize = !config.global_enabled
+                        || config.mode == OperatingMode::Bypass
+                        || (config.pause_neutral_eq
+                            && !matches!(track.playback_status, PlaybackStatus::Playing));
 
-                if track.has_usable_metadata() && !track.is_podcast {
-                    let cache_key = track.canonical_key();
-                    if let Ok(Some(cached)) = db.get_cached_metadata(&cache_key) {
-                        external_hint = Some(cached);
-                    } else if config.enable_musicbrainz || config.enable_lastfm {
-                        if config.enable_musicbrainz {
-                            let mb = MusicBrainzProvider::new(true);
-                            if let Ok(Some(hint)) = mb
-                                .lookup_track(&track.artist, &track.title, Some(&track.album))
-                                .await
-                            {
-                                let _ = db.put_cached_metadata(&cache_key, &hint);
-                                external_hint = Some(hint);
+                    let next_curve = if should_neutralize {
+                        let mut c = active_curve.clone();
+                        c.bypass = true;
+                        c
+                    } else {
+                        match config.mode {
+                            OperatingMode::Manual => manual_curve.clone(),
+                            OperatingMode::Bypass => {
+                                let mut c = active_curve.clone();
+                                c.bypass = true;
+                                c
                             }
+                            OperatingMode::Auto
+                            | OperatingMode::Personal
+                            | OperatingMode::Adaptive => generated.unwrap_or_else(|| {
+                                resolve_curve_for_classification(
+                                    &current, &overrides, &presets, &config,
+                                )
+                            }),
                         }
-                        if external_hint.is_none() && config.enable_lastfm {
-                            let lfm = LastFmProvider::new(true, config.lastfm_api_key.clone());
-                            if let Ok(Some(hint)) = lfm
-                                .lookup_track(&track.artist, &track.title, Some(&track.album))
-                                .await
-                            {
-                                let _ = db.put_cached_metadata(&cache_key, &hint);
-                                external_hint = Some(hint);
-                            }
-                        }
+                    };
+
+                    if track_changed || status_changed || active_curve != next_curve {
+                        active_curve = next_curve;
+                        apply_and_notify(&backend, &event_tx, &active_curve).await;
                     }
                 }
-
-                let classification =
-                    classifier.classify(&track, &overrides, external_hint.as_ref(), None, &presets);
-
-                let should_neutralize = !config.global_enabled
-                    || config.mode == OperatingMode::Bypass
-                    || (config.pause_neutral_eq
-                        && !matches!(track.playback_status, PlaybackStatus::Playing));
-
-                let next_curve = if should_neutralize {
-                    let mut c = active_curve.clone();
-                    c.bypass = true;
-                    c
-                } else {
-                    match config.mode {
-                        OperatingMode::Manual => manual_curve.clone(),
-                        OperatingMode::Bypass => {
-                            let mut c = active_curve.clone();
-                            c.bypass = true;
-                            c
-                        }
-                        OperatingMode::Auto | OperatingMode::Personal | OperatingMode::Adaptive => {
-                            resolve_curve_for_classification(
-                                &classification,
-                                &overrides,
-                                &presets,
-                                &config,
-                            )
-                        }
-                    }
-                };
-
-                active_curve = next_curve.clone();
-                apply_and_notify(&backend, &event_tx, &active_curve).await;
-
-                if track_changed && !track.title.is_empty() {
+                if (track_changed || changed) && !track.title.is_empty() {
                     let _ = event_tx.send(RuntimeUiEvent::LogLine(format!(
                         "Track: {} - {} -> {} ({:.0}% via {})",
                         track.artist,
                         track.title,
-                        classification.preset_name,
-                        classification.confidence * 100.0,
-                        classification.origin.label()
+                        current.preset_name,
+                        current.confidence * 100.0,
+                        current.origin.label()
                     )));
                 }
-
-                let _ = event_tx.send(RuntimeUiEvent::TrackUpdated {
-                    track,
-                    classification,
-                    applied_curve: active_curve.clone(),
-                });
-            } else {
-                // Still send timeline progress updates gently
-                let _ = event_tx.send(RuntimeUiEvent::TrackUpdated {
-                    track,
-                    classification: classifier.classify(
-                        &media.current_track().await.unwrap_or_default(),
-                        &db.list_overrides().unwrap_or_default(),
-                        None,
-                        None,
-                        &presets,
-                    ),
-                    applied_curve: active_curve.clone(),
-                });
             }
+            let _ = event_tx.send(RuntimeUiEvent::TrackUpdated {
+                track,
+                classification: current.clone(),
+                applied_curve: active_curve.clone(),
+            });
         }
 
         if let Some(ctrl) = &sim_controller {

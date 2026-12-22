@@ -268,6 +268,8 @@ pub fn render_equalizer_section(
         });
 
         if graph_changed || sliders_changed || preamp_changed {
+            state.config.auto_headroom = curve_copy.auto_headroom;
+            state.config.clipping_protection = curve_copy.clipping_protection;
             *state.active_curve_mut() = curve_copy.clone();
             if state.config.mode != OperatingMode::Manual {
                 state.config.mode = OperatingMode::Manual;
@@ -299,17 +301,35 @@ pub fn render_presets_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<App
                     .color(TEXT_PRIMARY),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Export Selected").clicked()
-                    && let Some(path) = rfd::FileDialog::new()
+                let generated =
+                    state.classification.origin == autoeq_core::ClassificationOrigin::MetadataEq;
+                if ui
+                    .button(if generated {
+                        "Export Track EQ"
+                    } else {
+                        "Export Selected"
+                    })
+                    .clicked()
+                {
+                    let preset = if generated {
+                        build_preset_from_curve(&state.track.title, &state.curve_a)
+                    } else if let Some(selected) = state
+                        .presets
+                        .iter()
+                        .find(|p| p.id == state.classification.preset_id)
+                    {
+                        selected.clone()
+                    } else {
+                        return;
+                    };
+                    if let Some(path) = rfd::FileDialog::new()
                         .add_filter("TOML Preset", &["toml"])
                         .add_filter("JSON Preset", &["json"])
-                        .set_file_name(format!("{}.toml", state.classification.preset_id))
+                        .set_file_name(format!("{}.toml", preset.id))
                         .save_file()
-                {
-                    let _ = cmd_tx.send(AppCommand::ExportPresetPath {
-                        preset_id: state.classification.preset_id.clone(),
-                        path,
-                    });
+                    {
+                        let _ = cmd_tx.send(AppCommand::ExportPresetPath { preset, path });
+                    }
                 }
                 if ui.button("Import Preset...").clicked()
                     && let Some(path) = rfd::FileDialog::new()
@@ -632,6 +652,70 @@ pub fn render_devices_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<App
     });
 }
 
+fn metadata_controls(ui: &mut Ui, opts: &mut autoeq_core::config::MetadataEqConfig) -> bool {
+    let before = opts.clone();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Track EQ").strong().color(ACCENT_CYAN));
+        ui.checkbox(&mut opts.enabled, "Generate a curve from metadata");
+        if ui.button("Reset Track EQ").clicked() {
+            *opts = Default::default();
+        }
+    });
+    ui.small(
+        "Auto and Personal • Saved overrides take priority. Disable to use the original presets.",
+    );
+    ui.add_enabled_ui(opts.enabled, |ui| {
+        tone_settings(ui, opts);
+    });
+    before != *opts
+}
+
+fn tone_settings(ui: &mut Ui, opts: &mut autoeq_core::config::MetadataEqConfig) {
+    ui.label(RichText::new("Relative influence").strong());
+    ui.small("Set a weight to zero to ignore that input. Version uses live, acoustic and remix annotations.");
+    for (label, value) in [
+        ("Genre and subgenre", &mut opts.genre_weight),
+        ("Tags and secondary genres", &mut opts.tag_weight),
+        ("Version", &mut opts.version_weight),
+    ] {
+        ui.add(
+            egui::Slider::new(value, 0.0..=2.0)
+                .step_by(0.05)
+                .text(label),
+        );
+    }
+    ui.label(RichText::new("Tone multipliers").strong());
+    for (label, value) in [
+        ("Bass · 63 Hz", &mut opts.bass),
+        ("Warmth · 315 Hz", &mut opts.warmth),
+        ("Presence · 2.4 kHz", &mut opts.presence),
+        ("Air · 11 kHz", &mut opts.air),
+    ] {
+        ui.add(
+            egui::Slider::new(value, 0.0..=2.0)
+                .step_by(0.05)
+                .text(label),
+        );
+    }
+    ui.label(RichText::new("Limits").strong());
+    ui.add(
+        egui::Slider::new(&mut opts.minimum_confidence, 0.0..=1.0)
+            .step_by(0.05)
+            .text("Minimum confidence"),
+    );
+    ui.checkbox(
+        &mut opts.scale_by_confidence,
+        "Reduce changes for less certain matches",
+    );
+    ui.add(
+        egui::Slider::new(&mut opts.max_gain_db, 0.0..=6.0)
+            .step_by(0.1)
+            .suffix(" dB")
+            .text("Maximum boost or cut"),
+    );
+    ui.small("Without matching evidence the curve stays flat. Global intensity and headroom apply afterwards.");
+}
+
 pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
     card_frame().show(ui, |ui| {
         ui.label(
@@ -642,7 +726,25 @@ pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<Ap
         );
         ui.add_space(8.0);
 
-        let mut changed = false;
+        let mut changed = metadata_controls(ui, &mut state.config.metadata_eq);
+        if state.config.metadata_eq.enabled {
+            ui.separator();
+            ui.label(RichText::new("Current track").strong());
+            if matches!(
+                state.config.mode,
+                OperatingMode::Bypass | OperatingMode::Manual
+            ) || !state.config.global_enabled
+            {
+                ui.small("Switch to Auto and turn EQ on to apply Track EQ.");
+            } else {
+                ui.small(&state.classification.reason);
+                ui.add_enabled_ui(false, |ui| {
+                    eq_curve_graph(ui, &mut state.curve_a.clone(), None, 125.0);
+                });
+            }
+        }
+        ui.separator();
+        ui.label(RichText::new("Playback and application").strong());
         changed |= ui
             .checkbox(
                 &mut state.config.pause_neutral_eq,
@@ -670,34 +772,42 @@ pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<Ap
 
         ui.separator();
         ui.label(
-            RichText::new("Optional External Metadata Providers")
+            RichText::new("Metadata agent")
                 .size(14.0)
                 .strong()
                 .color(TEXT_PRIMARY),
         );
         changed |= ui
             .checkbox(
-                &mut state.config.enable_musicbrainz,
-                "Enable MusicBrainz genre lookup (max 1 req/s, cached locally)",
+                &mut state.config.collect_metadata,
+                "Collect and cache track metadata in the background",
             )
             .changed();
-        changed |= ui
-            .checkbox(
-                &mut state.config.enable_lastfm,
-                "Enable Last.fm tag lookup (requires personal API key)",
-            )
-            .changed();
-
-        ui.horizontal(|ui| {
-            ui.label("Last.fm API Key:");
-            if ui
-                .add(egui::TextEdit::singleline(&mut state.config.lastfm_api_key).password(true))
-                .changed()
-            {
-                changed = true;
-            }
+        ui.small(
+            "Disable to use local rules and version labels only. Existing cache entries are kept.",
+        );
+        ui.add_enabled_ui(state.config.collect_metadata, |ui| {
+            changed |= ui
+                .checkbox(
+                    &mut state.config.enable_musicbrainz,
+                    "Enable MusicBrainz genre lookup (max 1 req/s, cached locally)",
+                )
+                .changed();
+            changed |= ui
+                .checkbox(
+                    &mut state.config.enable_lastfm,
+                    "Enable Last.fm tag lookup (requires personal API key)",
+                )
+                .changed();
+            ui.horizontal(|ui| {
+                ui.label("Last.fm API Key:");
+                changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(&mut state.config.lastfm_api_key).password(true),
+                    )
+                    .changed();
+            });
         });
-
         ui.horizontal(|ui| {
             ui.label("Custom Equalizer APO config folder (optional):");
             if ui
@@ -1050,4 +1160,25 @@ pub fn render_sidebar(ui: &mut Ui, state: &mut UiState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn track_controls_render_without_mutating_saved_settings() {
+        let ctx = egui::Context::default();
+        for enabled in [true, false] {
+            let mut cfg = autoeq_core::config::MetadataEqConfig {
+                enabled,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                assert!(!metadata_controls(ui, &mut cfg));
+            });
+            output.textures_delta.clear();
+            assert!(!output.shapes.is_empty());
+            assert_eq!(cfg.enabled, enabled);
+        }
+    }
 }

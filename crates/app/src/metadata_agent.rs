@@ -1,0 +1,386 @@
+//! One cancellable lookup per recording. Only the media worker owns the result receiver.
+use autoeq_core::{AppConfig, MetadataProvider, TrackInfo, TrackMetadataHint};
+use autoeq_database::Database;
+use autoeq_metadata::{LastFmProvider, LocalKnowledgeBase, MusicBrainzProvider};
+use std::sync::{Arc, Mutex, OnceLock};
+use tokio::{sync::oneshot, task::JoinHandle};
+
+type Provider = Arc<dyn MetadataProvider>;
+
+#[derive(Default)]
+pub struct Agent {
+    key: Option<String>,
+    task: Option<JoinHandle<()>>,
+    result: Option<oneshot::Receiver<TrackMetadataHint>>,
+    pub hint: Option<TrackMetadataHint>,
+    musicbrainz: Arc<OnceLock<Provider>>,
+    lastfm: Arc<OnceLock<Provider>>,
+    // A blocking SQLite operation can outlive an aborted Tokio task.
+    writes_disabled: Arc<Mutex<bool>>,
+}
+
+impl Agent {
+    fn cancel(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        self.result = None;
+        self.hint = None;
+    }
+
+    pub fn reset_providers(&mut self) {
+        self.cancel();
+        self.key = None;
+        self.lastfm = Default::default();
+    }
+
+    pub fn wipe(&mut self, db: &Database) -> autoeq_core::Result<()> {
+        self.cancel();
+        // Keep the current key so the next progress tick cannot recreate it.
+        *self
+            .writes_disabled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = true;
+        self.writes_disabled = Arc::new(Mutex::new(false));
+        db.wipe_all_personal_data()
+    }
+
+    pub fn observe(&mut self, track: &TrackInfo, config: &AppConfig, db: &Arc<Database>) {
+        let key = (config.collect_metadata
+            && track.has_usable_metadata()
+            && !track.is_podcast
+            && !track.artist.trim().is_empty())
+        .then(|| {
+            format!(
+                "{}::{}",
+                track.canonical_key(),
+                track.album.trim().to_lowercase()
+            )
+        });
+        if self.key == key {
+            return;
+        }
+        self.cancel();
+        self.key = key.clone();
+        let Some(key) = key else { return };
+        let mb = config.enable_musicbrainz.then(|| self.musicbrainz.clone());
+        let fm = (config.enable_lastfm && !config.lastfm_api_key.trim().is_empty())
+            .then(|| (self.lastfm.clone(), config.lastfm_api_key.clone()));
+        let (tx, rx) = oneshot::channel();
+        self.result = Some(rx);
+        let db = db.clone();
+        let (artist, title, album) = (
+            track.artist.clone(),
+            track.title.clone(),
+            track.album.clone(),
+        );
+        let legacy_key = track.canonical_key();
+        let disabled = self.writes_disabled.clone();
+        self.task = Some(tokio::spawn(async move {
+            let cache = db.clone();
+            let id = key.clone();
+            let cached = tokio::task::spawn_blocking(move || {
+                match cache.get_cached_metadata(&id)? {
+                    Some(hint) => Ok(Some(hint)),
+                    // Previous versions keyed the cache by artist and title alone.
+                    None => cache.get_cached_metadata(&legacy_key),
+                }
+            })
+            .await;
+            match cached {
+                Ok(Ok(Some(h)))
+                    if h.provider_name != "LocalKnowledgeBase"
+                        && h.provider_name != "MediaSession" =>
+                {
+                    let _ = tx.send(h);
+                    return;
+                }
+                Ok(Ok(Some(_))) if mb.is_none() && fm.is_none() => return,
+                Ok(Ok(Some(_))) => {}
+                Ok(Ok(None)) => {
+                    // Persist identity even when no online service is configured or reachable.
+                    let local = LocalKnowledgeBase::new()
+                        .lookup_track(&artist, &title, Some(&album))
+                        .await
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| TrackMetadataHint {
+                            primary_genre: None,
+                            subgenre: None,
+                            secondary_genres: vec![],
+                            tags: vec![],
+                            provider_name: "MediaSession".into(),
+                            confidence: 0.0,
+                        });
+                    save(db.clone(), disabled.clone(), key.clone(), local).await;
+                }
+                _ => tracing::warn!("Metadata cache read failed"),
+            }
+            let musicbrainz = mb.as_ref().map(|cell| {
+                cell.get_or_init(|| Arc::new(MusicBrainzProvider::new(true)) as Provider)
+            });
+            let lastfm = fm.as_ref().map(|(cell, api_key)| {
+                cell.get_or_init(|| {
+                    Arc::new(LastFmProvider::new(true, api_key.clone())) as Provider
+                })
+            });
+            for provider in musicbrainz.into_iter().chain(lastfm) {
+                match provider.lookup_track(&artist, &title, Some(&album)).await {
+                    Ok(Some(hint)) => {
+                        let _ = tx.send(hint.clone());
+                        save(db, disabled, key, hint).await;
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(_) => tracing::warn!(provider = provider.name(), "Metadata lookup failed"),
+                }
+            }
+        }));
+    }
+
+    pub fn poll(&mut self) -> bool {
+        if let Some(rx) = &mut self.result {
+            match rx.try_recv() {
+                Ok(hint) => {
+                    self.hint = Some(hint);
+                    self.result = None;
+                    return true;
+                }
+                Err(oneshot::error::TryRecvError::Closed) => self.result = None,
+                Err(oneshot::error::TryRecvError::Empty) => {}
+            }
+        }
+        false
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+async fn save(db: Arc<Database>, disabled: Arc<Mutex<bool>>, key: String, hint: TrackMetadataHint) {
+    let result = tokio::task::spawn_blocking(move || {
+        let guard = disabled.lock().unwrap_or_else(|e| e.into_inner());
+        if !*guard {
+            db.put_cached_metadata(&key, &hint)?;
+        }
+        Ok::<_, autoeq_core::AutoEqError>(())
+    })
+    .await;
+    if !matches!(result, Ok(Ok(()))) {
+        tracing::warn!("Metadata cache write failed");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    struct Slow {
+        started: Notify,
+        release: Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl MetadataProvider for Slow {
+        fn name(&self) -> &str {
+            "Fake"
+        }
+        async fn lookup_track(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+        ) -> autoeq_core::Result<Option<TrackMetadataHint>> {
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok(Some(TrackMetadataHint {
+                primary_genre: Some("Rock".into()),
+                subgenre: None,
+                secondary_genres: vec![],
+                tags: vec!["rock".into()],
+                provider_name: self.name().into(),
+                confidence: 0.8,
+            }))
+        }
+    }
+
+    fn track(album: &str) -> TrackInfo {
+        TrackInfo {
+            artist: "Band".into(),
+            title: "Song".into(),
+            album: album.into(),
+            ..Default::default()
+        }
+    }
+
+    async fn finish(agent: &mut Agent) {
+        tokio::time::timeout(Duration::from_secs(3), agent.task.take().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cached_tags_drive_track_eq_without_a_genre_preset() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let mut agent = Agent::default();
+        let config = AppConfig::default();
+        let track = TrackInfo {
+            playback_status: autoeq_core::PlaybackStatus::Playing,
+            ..track("Studio")
+        };
+        let hint = TrackMetadataHint {
+            primary_genre: Some("Unlisted style".into()),
+            subgenre: None,
+            secondary_genres: vec![],
+            tags: vec!["piano".into(), "bright".into()],
+            provider_name: "MusicBrainz".into(),
+            confidence: 0.72,
+        };
+        db.put_cached_metadata("band::song::studio", &hint).unwrap();
+        agent.observe(&track, &config, &db);
+        finish(&mut agent).await;
+        assert!(agent.poll());
+        let mut class = autoeq_core::ClassificationResult::default();
+        let curve = autoeq_classifier::metadata_eq::calculate(
+            &track,
+            &mut class,
+            agent.hint.as_ref(),
+            &config,
+        )
+        .unwrap();
+        assert!(!curve.is_effectively_flat());
+        assert!(class.reason.contains("piano") && class.reason.contains("bright"));
+        assert!(class.preset_id.is_empty());
+        let disabled = AppConfig {
+            collect_metadata: false,
+            ..config
+        };
+        agent.observe(&track, &disabled, &db);
+        assert!(agent.hint.is_none() && agent.task.is_none());
+    }
+
+    #[tokio::test]
+    async fn switching_during_lookup_cancels_the_old_provider() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let mut agent = Agent::default();
+        let slow = Arc::new(Slow {
+            started: Notify::new(),
+            release: Notify::new(),
+        });
+        assert!(agent.musicbrainz.set(slow.clone()).is_ok());
+        let config = AppConfig {
+            enable_musicbrainz: true,
+            ..Default::default()
+        };
+        agent.observe(&track("Live"), &config, &db);
+        tokio::time::timeout(Duration::from_secs(3), slow.started.notified())
+            .await
+            .unwrap();
+        let old = agent.task.as_ref().unwrap().abort_handle();
+        agent.observe(&track("Studio"), &AppConfig::default(), &db);
+        finish(&mut agent).await;
+        assert!(old.is_finished());
+        assert!(!agent.poll());
+        assert!(
+            db.get_cached_metadata("band::song::studio")
+                .unwrap()
+                .is_some()
+        );
+        for excluded in [
+            TrackInfo {
+                is_podcast: true,
+                ..track("Podcast")
+            },
+            TrackInfo {
+                is_advertisement: true,
+                ..track("Ad")
+            },
+            TrackInfo::default(),
+        ] {
+            agent.observe(&excluded, &config, &db);
+            assert!(agent.task.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_provider_does_not_block_and_old_result_is_discarded() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let mut agent = Agent::default();
+        let slow = Arc::new(Slow {
+            started: Notify::new(),
+            release: Notify::new(),
+        });
+        assert!(agent.musicbrainz.set(slow.clone()).is_ok());
+        let config = AppConfig {
+            enable_musicbrainz: true,
+            ..Default::default()
+        };
+        agent.observe(&track("Live"), &config, &db);
+        tokio::time::timeout(Duration::from_secs(3), slow.started.notified())
+            .await
+            .unwrap();
+        agent.observe(&track("Live"), &config, &db);
+        assert!(!agent.poll());
+        assert_eq!(
+            db.get_cached_metadata("band::song::live")
+                .unwrap()
+                .unwrap()
+                .provider_name,
+            "MediaSession"
+        );
+        slow.release.notify_one();
+        finish(&mut agent).await;
+        // Switch before consuming the completed response.
+        agent.observe(&track("Studio"), &AppConfig::default(), &db);
+        finish(&mut agent).await;
+        assert!(!agent.poll());
+        agent.observe(&track("Live"), &config, &db);
+        finish(&mut agent).await; // No second permit: only a cache hit can complete.
+        assert!(agent.poll());
+        assert_eq!(agent.hint.as_ref().unwrap().tags, ["rock"]);
+        assert!(!agent.poll());
+        assert!(agent.hint.is_some());
+    }
+
+    #[tokio::test]
+    async fn offline_metadata_survives_reopen_and_wipe_fences_old_writers() {
+        let path = std::env::temp_dir().join(format!(
+            "autoeq-test-{}-{}.sqlite",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut agent = Agent::default();
+        let db = Arc::new(Database::open(&path).unwrap());
+        let song = TrackInfo {
+            artist: "Metallica".into(),
+            title: "Master of Puppets".into(),
+            ..Default::default()
+        };
+        let config = AppConfig::default();
+        agent.observe(&song, &config, &db);
+        finish(&mut agent).await;
+        drop(db);
+        let db = Arc::new(Database::open(&path).unwrap());
+        let key = agent.key.clone().unwrap();
+        let hint = db.get_cached_metadata(&key).unwrap().unwrap();
+        assert_eq!(hint.subgenre.as_deref(), Some("Thrash Metal"));
+        let old = agent.writes_disabled.clone();
+        agent.wipe(&db).unwrap();
+        save(db.clone(), old, key.clone(), hint).await;
+        agent.observe(&song, &config, &db);
+        assert!(agent.task.is_none());
+        assert!(db.get_cached_metadata(&key).unwrap().is_none());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+}

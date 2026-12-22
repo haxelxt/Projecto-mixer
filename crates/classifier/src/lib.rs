@@ -1,3 +1,4 @@
+pub mod metadata_eq;
 use autoeq_core::{
     ClassificationOrigin, ClassificationResult, OverrideScope, PlaybackStatus, TrackInfo,
     TrackMetadataHint, UserOverride,
@@ -39,6 +40,36 @@ impl ClassifierEngine {
         external_hint: Option<&TrackMetadataHint>,
         local_audio_hint: Option<&TrackMetadataHint>,
         presets: &PresetLibrary,
+    ) -> ClassificationResult {
+        self.classify_inner(
+            track,
+            overrides,
+            external_hint,
+            local_audio_hint,
+            presets,
+            true,
+        )
+    }
+
+    /// The curve generator handles version annotations and remote tags
+    /// independently, so neither should displace the local musical context.
+    pub fn local_context(
+        &self,
+        track: &TrackInfo,
+        overrides: &[UserOverride],
+        presets: &PresetLibrary,
+    ) -> ClassificationResult {
+        self.classify_inner(track, overrides, None, None, presets, false)
+    }
+
+    fn classify_inner(
+        &self,
+        track: &TrackInfo,
+        overrides: &[UserOverride],
+        external_hint: Option<&TrackMetadataHint>,
+        local_audio_hint: Option<&TrackMetadataHint>,
+        presets: &PresetLibrary,
+        use_acoustic_preset: bool,
     ) -> ClassificationResult {
         if matches!(
             track.playback_status,
@@ -156,7 +187,7 @@ impl ClassifierEngine {
                 is_conservative_fallback: false,
             };
         }
-        if norm.is_acoustic {
+        if use_acoustic_preset && norm.is_acoustic {
             return ClassificationResult {
                 primary_genre: "Acoustic".to_string(),
                 secondary_genres: if norm.is_live {

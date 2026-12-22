@@ -6,6 +6,7 @@ use std::path::Path;
 #[serde(default)]
 pub struct AppConfig {
     pub mode: OperatingMode,
+    pub metadata_eq: MetadataEqConfig,
     pub global_enabled: bool,
     pub intensity: f32,
     pub auto_headroom: bool,
@@ -14,6 +15,7 @@ pub struct AppConfig {
     pub minimize_to_tray: bool,
     pub autostart_windows: bool,
     pub notifications_enabled: bool,
+    pub collect_metadata: bool,
     pub enable_musicbrainz: bool,
     pub enable_lastfm: bool,
     pub lastfm_api_key: String,
@@ -27,6 +29,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             mode: OperatingMode::Auto,
+            metadata_eq: MetadataEqConfig::default(),
             global_enabled: true,
             intensity: 0.80,
             auto_headroom: true,
@@ -35,6 +38,7 @@ impl Default for AppConfig {
             minimize_to_tray: true,
             autostart_windows: false,
             notifications_enabled: false,
+            collect_metadata: true,
             enable_musicbrainz: false,
             enable_lastfm: false,
             lastfm_api_key: String::new(),
@@ -65,5 +69,60 @@ impl AppConfig {
             toml::to_string_pretty(self).map_err(|e| AutoEqError::Serialization(e.to_string()))?;
         std::fs::write(path, encoded)?;
         Ok(())
+    }
+}
+
+/// Relative weights control the balance of evidence. Tone controls scale
+/// computed contributions, so no evidence always means a neutral curve.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MetadataEqConfig {
+    pub enabled: bool,
+    pub genre_weight: f32,
+    pub tag_weight: f32,
+    pub version_weight: f32,
+    pub minimum_confidence: f32,
+    pub scale_by_confidence: bool,
+    pub max_gain_db: f32,
+    pub bass: f32,
+    pub warmth: f32,
+    pub presence: f32,
+    pub air: f32,
+}
+
+impl Default for MetadataEqConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            genre_weight: 1.0,
+            tag_weight: 0.75,
+            version_weight: 1.0,
+            minimum_confidence: 0.45,
+            scale_by_confidence: true,
+            max_gain_db: 3.0,
+            bass: 1.0,
+            warmth: 1.0,
+            presence: 1.0,
+            air: 1.0,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legacy_config_loads_and_track_settings_round_trip() {
+        let mut cfg: AppConfig = toml::from_str("intensity = 0.6").unwrap();
+        assert_eq!(cfg.intensity, 0.6);
+        assert!(cfg.metadata_eq.enabled);
+        cfg.metadata_eq.tag_weight = 1.5;
+        cfg.metadata_eq.max_gain_db = 2.2;
+        cfg.collect_metadata = false;
+        assert_eq!(
+            cfg,
+            toml::from_str::<AppConfig>(&toml::to_string_pretty(&cfg).unwrap()).unwrap()
+        );
     }
 }

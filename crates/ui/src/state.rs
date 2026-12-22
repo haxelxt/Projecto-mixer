@@ -72,7 +72,7 @@ pub enum AppCommand {
     },
     ImportPresetPath(std::path::PathBuf),
     ExportPresetPath {
-        preset_id: String,
+        preset: Preset,
         path: std::path::PathBuf,
     },
     SetupAudioIntegration,
