@@ -49,7 +49,7 @@ impl ListeningProfile {
             return None;
         }
         let opts = &cfg.metadata_eq;
-        let limit = opts.max_gain_db.clamp(0.0, 2.0);
+        let limit = opts.gain_limit_db();
         let mut curve = EqCurve {
             intensity: cfg.intensity,
             auto_headroom: cfg.auto_headroom,
@@ -108,6 +108,11 @@ mod tests {
         assert!(curve.bands_db[1] < 0.0);
         assert!(curve.bands_db.iter().all(|v| v.abs() <= 0.75));
         assert_eq!(class.origin, ClassificationOrigin::LocalAudioAnalysis);
+        let mut fresh = ClassificationResult::default();
+        cfg.metadata_eq.max_gain_db = 5.0;
+        let wider = profile.curve(&mut fresh, &cfg).unwrap();
+        assert!(wider.bands_db.iter().any(|g| g.abs() > 2.0));
+        assert!(wider.bands_db.iter().all(|g| g.abs() <= 5.0));
         class.origin = ClassificationOrigin::UserTrackOverride;
         assert!(profile.curve(&mut class, &cfg).is_none());
         assert!(!profile.observe(&mut fft, vec![(48000, tone)]));

@@ -748,12 +748,12 @@ fn tone_settings(ui: &mut Ui, opts: &mut autoeq_core::config::MetadataEqConfig) 
         "Reduce changes for less certain matches",
     );
     ui.add(
-        egui::Slider::new(&mut opts.max_gain_db, 0.0..=6.0)
+        egui::Slider::new(&mut opts.max_gain_db, 0.0..=autoeq_core::MAX_GAIN_DB)
             .step_by(0.1)
             .suffix(" dB")
             .text("Maximum boost or cut"),
     );
-    ui.small("Without matching evidence the curve stays flat. Global intensity and headroom apply afterwards.");
+    ui.small("The limit applies to Track EQ and Live EQ. Global intensity and headroom apply afterwards.");
 }
 
 pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<AppCommand>) {
@@ -817,6 +817,8 @@ pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<Ap
                 ui.label(RichText::new("Metadata agent").size(16.0).strong());
             });
             ui.colored_label(ACCENT_CYAN, &state.agent_status);
+            changed |= ui.checkbox(&mut cfg.enable_catalog, "Check the offline catalog first").changed();
+            ui.small("Zenodo · Oleg Fostenko (2024) · CC BY 4.0 · Local matches skip online requests.");
             if cfg.collect_metadata && state.track.has_usable_metadata() && !state.track.is_podcast {
                 let track = &state.track;
                 ui.label(format!("{} - {}",track.artist,track.title));

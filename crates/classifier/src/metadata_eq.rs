@@ -59,6 +59,15 @@ impl Evidence {
     }
 }
 
+/// Unknown catalog labels should not suppress other providers.
+pub fn has_known_tag(hint: &TrackMetadataHint) -> bool {
+    let mut evidence = Evidence::default();
+    hint.tags.iter().any(|label| {
+        evidence.add(label, 1.0, hint.confidence, 0.0);
+        !evidence.0.is_empty()
+    })
+}
+
 /// Return None for paths owned by the user or the legacy classifier.
 /// In generated mode insufficient evidence deliberately yields flat EQ.
 pub fn calculate(
@@ -158,11 +167,7 @@ pub fn calculate(
         confidence += weight * score;
         total += weight;
     }
-    let limit = if opts.max_gain_db.is_finite() {
-        opts.max_gain_db.clamp(0.0, 6.0)
-    } else {
-        0.0
-    };
+    let limit = opts.gain_limit_db();
     // Bell widths are expressed in octaves, independent of the graphic EQ grid.
     for (gain, hz) in curve.bands_db.iter_mut().zip(EQ_FREQUENCIES) {
         for (i, (center, width, amount)) in [

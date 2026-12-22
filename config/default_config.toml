@@ -8,6 +8,7 @@ pause_neutral_eq = true
 minimize_to_tray = true
 autostart_windows = false
 notifications_enabled = false
+enable_catalog = true
 enable_musicbrainz = false
 enable_lastfm = false
 lastfm_api_key = ""

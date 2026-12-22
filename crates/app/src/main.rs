@@ -303,7 +303,7 @@ async fn run_background_worker(
     let classifier = ClassifierEngine::new();
     let mut api_test: Option<tokio::task::JoinHandle<()>> = None;
     let mut agent_status = String::new();
-    let mut agent = metadata_agent::Agent::default();
+    let mut agent = metadata_agent::Agent::with_catalog(&paths.data_dir);
     let mut current = ClassificationResult::default();
     let mut user_edited = false;
     let mut manual_curve = EqCurve {
@@ -574,6 +574,10 @@ async fn run_background_worker(
                         || new_cfg.reuse_cached_tags != config.reuse_cached_tags
                         || new_cfg.lastfm_first != config.lastfm_first
                         || new_cfg.collect_metadata != config.collect_metadata
+                        || new_cfg.enable_catalog != config.enable_catalog
+                        || new_cfg.metadata_eq.minimum_confidence
+                            != config.metadata_eq.minimum_confidence
+                        || new_cfg.metadata_eq.enabled != config.metadata_eq.enabled
                         || new_cfg.enable_musicbrainz != config.enable_musicbrainz
                         || new_cfg.enable_lastfm != config.enable_lastfm
                         || new_cfg.lastfm_api_key != config.lastfm_api_key
@@ -827,8 +831,9 @@ async fn run_background_worker(
         }
         let (requests, failures) = autoeq_metadata::MusicBrainzProvider::counters();
         let status = format!(
-            "{}\nMusicBrainz this session - {requests} requests / {failures} errors",
-            agent.status(config.collect_metadata)
+            "{}\n{}\nMusicBrainz this session - {requests} requests / {failures} errors",
+            agent.status(config.collect_metadata),
+            agent.catalog_status()
         );
         if status != agent_status {
             agent_status = status;

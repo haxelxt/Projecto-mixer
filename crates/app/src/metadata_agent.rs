@@ -1,6 +1,6 @@
 //! One cancellable lookup per recording. Only the media worker owns the result receiver.
 use autoeq_core::{AppConfig, MetadataProvider, TrackInfo, TrackMetadataHint};
-use autoeq_database::Database;
+use autoeq_database::{Database, catalog::Catalog};
 use autoeq_metadata::{LastFmProvider, LocalKnowledgeBase, MusicBrainzProvider};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::{sync::oneshot, task::JoinHandle};
@@ -14,6 +14,8 @@ pub struct Agent {
     result: Option<oneshot::Receiver<(TrackMetadataHint, &'static str)>>,
     source: &'static str,
     pub hint: Option<TrackMetadataHint>,
+    catalog: Option<Arc<Mutex<Catalog>>>,
+    catalog_status: String,
     musicbrainz: Arc<OnceLock<Provider>>,
     lastfm: Arc<OnceLock<Provider>>,
     // A blocking SQLite operation can outlive an aborted Tokio task.
@@ -21,6 +23,43 @@ pub struct Agent {
 }
 
 impl Agent {
+    pub fn with_catalog(data_dir: &std::path::Path) -> Self {
+        let mut paths = Vec::new();
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            paths.push(dir.join("data/catalog.sqlite"));
+            // Cargo debug/release and the standalone build live in target/<profile>.
+            if let Some(target) = dir.parent().filter(|p| p.ends_with("target"))
+                && let Some(root) = target.parent()
+            {
+                paths.push(root.join("data/catalog.sqlite"));
+            }
+        }
+        paths.push(data_dir.join("catalog.sqlite"));
+        let mut agent = Self::default();
+        agent.catalog_status = "Offline catalog not found".into();
+        for path in paths.into_iter().filter(|path| path.is_file()) {
+            match Catalog::open(&path) {
+                Ok(catalog) => {
+                    agent.catalog_status =
+                        format!("Offline catalog - {} indexed tracks", catalog.tracks);
+                    agent.catalog = Some(Arc::new(Mutex::new(catalog)));
+                    break;
+                }
+                Err(err) => {
+                    agent.catalog_status = "Offline catalog unavailable".into();
+                    tracing::warn!(%err, ?path, "Cannot open offline catalog");
+                }
+            }
+        }
+        agent
+    }
+
+    pub fn catalog_status(&self) -> &str {
+        &self.catalog_status
+    }
+
     fn cancel(&mut self) {
         if let Some(task) = self.task.take() {
             task.abort();
@@ -43,7 +82,7 @@ impl Agent {
                 hint.tags.join(", ")
             )
         } else if self.key.is_some() {
-            "Running - no remote tags".into()
+            "Running - no matching tags".into()
         } else {
             "Running - waiting for a track".into()
         }
@@ -106,8 +145,36 @@ impl Agent {
             track.album.clone(),
         );
         let legacy_key = track.canonical_key();
+        let duration = track.duration_secs;
+        let catalog = self.catalog.clone().filter(|_| config.enable_catalog);
+        let min_confidence = if config.metadata_eq.enabled {
+            config.metadata_eq.minimum_confidence
+        } else {
+            0.0
+        };
         let disabled = self.writes_disabled.clone();
         self.task = Some(tokio::spawn(async move {
+            if let Some(catalog) = catalog {
+                let (a, t, b) = (artist.clone(), title.clone(), album.clone());
+                let hit = tokio::task::spawn_blocking(move || {
+                    catalog
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .lookup(&a, &t, &b, duration)
+                })
+                .await;
+                match hit {
+                    Ok(Ok(Some(hint)))
+                        if hint.confidence >= min_confidence
+                            && autoeq_classifier::metadata_eq::has_known_tag(&hint) =>
+                    {
+                        let _ = tx.send((hint, "offline catalog"));
+                        return;
+                    }
+                    Ok(Ok(_)) => {}
+                    _ => tracing::warn!("Offline catalog lookup failed"),
+                }
+            }
             let cache = db.clone();
             let id = key.clone();
             let cached = tokio::task::spawn_blocking(move || {
@@ -333,6 +400,57 @@ mod tests {
         assert!(agent.poll());
         assert_eq!(agent.source, "cache after failed refresh");
         assert_eq!(agent.hint.as_ref().unwrap().tags, ["rock"]);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires data/catalog.sqlite generated from Zenodo 11453410"]
+    async fn zenodo_catalog_precedes_network_and_drives_eq() {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut agent = Agent::with_catalog(&data);
+        assert!(agent.catalog.is_some());
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let slow = Arc::new(Slow {
+            started: Notify::new(),
+            release: Notify::new(),
+        });
+        assert!(agent.musicbrainz.set(slow).is_ok());
+        let cfg = AppConfig {
+            enable_musicbrainz: true,
+            ..Default::default()
+        };
+        for (artist, title, album, duration) in [
+            ("The Weeknd", "Blinding Lights", "After Hours", 200.0),
+            ("Metallica", "Master of Puppets", "Master Of Puppets", 515.0),
+            (
+                "Phoebe Bridgers",
+                "Friday I'm In Love - Recorded at Spotify Studios NYC",
+                "Spotify Singles",
+                0.0,
+            ),
+        ] {
+            let song = TrackInfo {
+                artist: artist.into(),
+                title: title.into(),
+                album: album.into(),
+                duration_secs: duration,
+                playback_status: autoeq_core::PlaybackStatus::Playing,
+                ..Default::default()
+            };
+            agent.observe(&song, &cfg, &db);
+            finish(&mut agent).await;
+            assert!(agent.poll(), "{title}");
+            assert_eq!(agent.source, "offline catalog");
+            let mut class = autoeq_core::ClassificationResult::default();
+            let curve = autoeq_classifier::metadata_eq::calculate(
+                &song,
+                &mut class,
+                agent.hint.as_ref(),
+                &cfg,
+            )
+            .unwrap();
+            assert!(!curve.is_effectively_flat());
+            println!("{title} - {} {:?}", class.reason, curve.bands_db);
+        }
     }
 
     #[tokio::test]

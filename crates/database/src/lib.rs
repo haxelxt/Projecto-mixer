@@ -1,3 +1,5 @@
+pub mod catalog;
+
 use autoeq_core::{
     AutoEqError, EQ_BAND_COUNT, EqCurve, OverrideScope, Result, TrackMetadataHint, UserOverride,
 };

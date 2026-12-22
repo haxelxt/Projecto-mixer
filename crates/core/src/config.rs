@@ -20,6 +20,7 @@ pub struct AppConfig {
     pub lastfm_first: bool,
     pub reuse_cached_tags: bool,
     pub collect_metadata: bool,
+    pub enable_catalog: bool,
     pub enable_musicbrainz: bool,
     pub enable_lastfm: bool,
     pub lastfm_api_key: String,
@@ -47,6 +48,7 @@ impl Default for AppConfig {
             lastfm_first: false,
             reuse_cached_tags: true,
             collect_metadata: true,
+            enable_catalog: true,
             enable_musicbrainz: false,
             enable_lastfm: false,
             lastfm_api_key: String::new(),
@@ -98,6 +100,16 @@ pub struct MetadataEqConfig {
     pub air: f32,
 }
 
+impl MetadataEqConfig {
+    pub fn gain_limit_db(&self) -> f32 {
+        if self.max_gain_db.is_finite() {
+            self.max_gain_db.clamp(0.0, crate::MAX_GAIN_DB)
+        } else {
+            0.0
+        }
+    }
+}
+
 impl Default for MetadataEqConfig {
     fn default() -> Self {
         Self {
@@ -120,6 +132,19 @@ impl Default for MetadataEqConfig {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn generated_eq_uses_the_full_band_range() {
+        let mut opts = MetadataEqConfig {
+            max_gain_db: 9.0,
+            ..Default::default()
+        };
+        assert_eq!(opts.gain_limit_db(), 9.0);
+        opts.max_gain_db = 20.0;
+        assert_eq!(opts.gain_limit_db(), crate::MAX_GAIN_DB);
+        opts.max_gain_db = f32::NAN;
+        assert_eq!(opts.gain_limit_db(), 0.0);
+    }
+
     #[test]
     fn legacy_config_loads_and_track_settings_round_trip() {
         let mut cfg: AppConfig = toml::from_str("intensity = 0.6").unwrap();
