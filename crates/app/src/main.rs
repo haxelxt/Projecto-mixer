@@ -175,6 +175,9 @@ fn main() -> eframe::Result<()> {
     };
 
     let ui_state = AutoEqUiState {
+        lastfm_key_draft: None,
+        mb_test: String::new(),
+        agent_status: "Initializing".into(),
         active_tab: UiNavTab::Dashboard,
         config,
         track: TrackInfo::default(),
@@ -298,6 +301,8 @@ async fn run_background_worker(
     event_tx: Sender<RuntimeUiEvent>,
 ) {
     let classifier = ClassifierEngine::new();
+    let mut api_test: Option<tokio::task::JoinHandle<()>> = None;
+    let mut agent_status = String::new();
     let mut agent = metadata_agent::Agent::default();
     let mut current = ClassificationResult::default();
     let mut user_edited = false;
@@ -525,7 +530,33 @@ async fn run_background_worker(
                 UiCommand::RefreshBackend => {
                     refresh_backend(Arc::clone(&backend), event_tx.clone(), active_curve.clone());
                 }
+                UiCommand::TestMusicBrainz => {
+                    if config.collect_metadata
+                        && config.enable_musicbrainz
+                        && api_test.as_ref().is_none_or(|t| t.is_finished())
+                    {
+                        let tx = event_tx.clone();
+                        let timeout = Duration::from_secs(config.agent_timeout_secs.clamp(1, 30));
+                        let _ = tx.send(RuntimeUiEvent::MusicBrainzTest("Testing...".into()));
+                        api_test = Some(tokio::spawn(async move {
+                            let client = autoeq_metadata::MusicBrainzProvider::new(true);
+                            let result =
+                                match tokio::time::timeout(timeout, client.test_api()).await {
+                                    Ok(Ok(())) => "MusicBrainz connected".into(),
+                                    Ok(Err(err)) => format!("Test failed - {err}"),
+                                    Err(_) => "Test timed out".into(),
+                                };
+                            let _ = tx.send(RuntimeUiEvent::MusicBrainzTest(result));
+                        }));
+                    }
+                }
                 UiCommand::UpdateConfig(new_cfg) => {
+                    if (!new_cfg.collect_metadata || !new_cfg.enable_musicbrainz)
+                        && let Some(test) = api_test.take()
+                    {
+                        test.abort();
+                        let _ = event_tx.send(RuntimeUiEvent::MusicBrainzTest(String::new()));
+                    }
                     if cfg!(target_os = "windows")
                         && new_cfg.autostart_windows != config.autostart_windows
                     {
@@ -538,7 +569,11 @@ async fn run_background_worker(
                     {
                         last_track_key.clear();
                     }
-                    if new_cfg.collect_metadata != config.collect_metadata
+                    if new_cfg.metadata_cache_days != config.metadata_cache_days
+                        || new_cfg.agent_timeout_secs != config.agent_timeout_secs
+                        || new_cfg.reuse_cached_tags != config.reuse_cached_tags
+                        || new_cfg.lastfm_first != config.lastfm_first
+                        || new_cfg.collect_metadata != config.collect_metadata
                         || new_cfg.enable_musicbrainz != config.enable_musicbrainz
                         || new_cfg.enable_lastfm != config.enable_lastfm
                         || new_cfg.lastfm_api_key != config.lastfm_api_key
@@ -790,6 +825,16 @@ async fn run_background_worker(
         if let Some(ctrl) = &sim_controller {
             ctrl.advance_position(1.0).await;
         }
+        let (requests, failures) = autoeq_metadata::MusicBrainzProvider::counters();
+        let status = format!(
+            "{}\nMusicBrainz this session - {requests} requests / {failures} errors",
+            agent.status(config.collect_metadata)
+        );
+        if status != agent_status {
+            agent_status = status;
+            let _ = event_tx.send(RuntimeUiEvent::AgentStatus(agent_status.clone()));
+        }
+
         let _ = media.wait_for_change(Duration::from_secs(1)).await;
     }
 }

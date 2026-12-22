@@ -811,42 +811,73 @@ pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<Ap
             .changed();
 
         ui.separator();
-        ui.label(
-            RichText::new("Metadata agent")
-                .size(14.0)
-                .strong()
-                .color(TEXT_PRIMARY),
-        );
-        changed |= ui
-            .checkbox(
-                &mut state.config.collect_metadata,
-                "Collect and cache track metadata in the background",
-            )
-            .changed();
-        ui.small(
-            "Disable to use local rules and version labels only. Existing cache entries are kept.",
-        );
-        ui.add_enabled_ui(state.config.collect_metadata, |ui| {
-            changed |= ui
-                .checkbox(
-                    &mut state.config.enable_musicbrainz,
-                    "Enable MusicBrainz genre lookup (max 1 req/s, cached locally)",
-                )
-                .changed();
-            changed |= ui
-                .checkbox(
-                    &mut state.config.enable_lastfm,
-                    "Enable Last.fm tag lookup (requires personal API key)",
-                )
-                .changed();
-            ui.horizontal(|ui| {
-                ui.label("Last.fm API Key:");
-                changed |= ui
-                    .add(
-                        egui::TextEdit::singleline(&mut state.config.lastfm_api_key).password(true),
-                    )
-                    .changed();
+        card_frame().show(ui, |ui| {
+            let cfg = &mut state.config;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Metadata agent").size(16.0).strong());
             });
+            ui.colored_label(ACCENT_CYAN, &state.agent_status);
+            if cfg.collect_metadata && state.track.has_usable_metadata() && !state.track.is_podcast {
+                let track = &state.track;
+                ui.label(format!("{} - {}",track.artist,track.title));
+                if !track.album.is_empty() {
+                    ui.small(format!("Album - {}",track.album));
+                }
+                if !track.session_genres.is_empty() {
+                    ui.small(format!("Session genres - {}",track.session_genres));
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(!cfg.collect_metadata, egui::Button::new("Start")).clicked() {
+                    cfg.collect_metadata = true;
+                    changed = true;
+                }
+                if ui.add_enabled(cfg.collect_metadata, egui::Button::new("Stop")).clicked() {
+                    cfg.collect_metadata = false;
+                    changed = true;
+                }
+                ui.small("Stop keeps saved data and leaves local EQ active.");
+            });
+            ui.separator();
+            ui.strong("Online sources");
+            ui.small("Services receive artist and title. MusicBrainz also receives the album. Leave both off for local collection only.");
+            changed |= ui.checkbox(&mut cfg.enable_musicbrainz, "MusicBrainz").changed();
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(cfg.collect_metadata && cfg.enable_musicbrainz && state.mb_test!="Testing...",egui::Button::new("Test API")).on_hover_text("Start the agent and enable MusicBrainz to run a sample search.").clicked(){
+                    let _ = cmd_tx.send(AppCommand::TestMusicBrainz);
+                }
+                ui.label(&state.mb_test);
+            });
+            ui.small("MusicBrainz requires no key. Requests are spaced at least 1.1 seconds apart.");
+            changed |= ui.checkbox(&mut cfg.enable_lastfm, "Last.fm").changed();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Last.fm API key");
+                let draft = state.lastfm_key_draft.get_or_insert_with(|| cfg.lastfm_api_key.clone());
+                ui.add(egui::TextEdit::singleline(draft).password(true).desired_width(200.0));
+                if ui.add_enabled(draft != &cfg.lastfm_api_key, egui::Button::new("Save key")).clicked() {
+                    cfg.lastfm_api_key = draft.trim().to_owned();
+                    draft.clone_from(&cfg.lastfm_api_key);
+                    changed = true;
+                }
+            });
+            if cfg.enable_lastfm && cfg.lastfm_api_key.trim().is_empty() {
+                ui.colored_label(egui::Color32::GOLD, "Last.fm is skipped until you save a key.");
+            }
+            ui.small("The key is stored in the local settings file.");
+            ui.separator();
+            ui.strong("Lookup settings");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Try first");
+                changed |= ui.selectable_value(&mut cfg.lastfm_first, false, "MusicBrainz").changed();
+                changed |= ui.selectable_value(&mut cfg.lastfm_first, true, "Last.fm").changed();
+            });
+            ui.small("The next enabled source is used if the first returns no tags or fails.");
+            changed |= ui.add(egui::Slider::new(&mut cfg.agent_timeout_secs, 1..=30).suffix(" s").text("Timeout per service")).changed();
+            changed |= ui.checkbox(&mut cfg.reuse_cached_tags, "Reuse cached tags before going online").changed();
+            ui.add_enabled_ui(cfg.reuse_cached_tags, |ui| {
+                changed |= ui.add(egui::Slider::new(&mut cfg.metadata_cache_days,1..=365).suffix(" days").text("Refresh cached tags after")).changed();
+            });
+            ui.small("When unchecked, each new track triggers a fresh lookup if a service is configured. Offline mode always uses the cache.");
         });
 
         if changed {

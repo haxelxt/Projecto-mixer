@@ -46,7 +46,7 @@ flowchart TD
     B --> C["Regole locali e preferenze salvate"]
     B -.-> D["Agente in background"]
     D <-->|Lettura e salvataggio| E[("Cache SQLite")]
-    D -->|Se abilitati e senza risultati in cache| F["MusicBrainz e poi Last.fm se necessario"]
+    D -->|Se richiesto dalle impostazioni| F["MusicBrainz e Last.fm in ordine configurabile"]
     F -->|Generi e tag| D
     C --> G{"Come scegliere la curva?"}
     G -->|Preferenza applicabile| H["Curva salvata"]
@@ -98,7 +98,12 @@ La confidenza indica quanto il motore considera affidabile la fonte. Track EQ us
 In **Settings → Metadata agent** puoi controllare la raccolta separatamente dal calcolo della curva.
 
 - La raccolta locale è attiva per impostazione predefinita. SQLite conserva artista, titolo e album nella chiave della cache e, quando disponibili, generi, tag, fonte e confidenza. L’agente salta pubblicità, podcast e brani privi di titolo o artista.
-- **MusicBrainz** e **Last.fm** sono disattivati inizialmente. Se li abiliti, l’agente invia ai servizi i dati identificativi del brano. Last.fm richiede una chiave API personale e interviene se MusicBrainz è disabilitato, non trova risultati o fallisce.
+- **Start** avvia la raccolta anche sul brano corrente. **Stop** annulla la ricerca e conserva la cache. La scelta resta valida al riavvio.
+- **MusicBrainz** e **Last.fm** sono disattivati inizialmente. Se li abiliti, ricevono artista e titolo. MusicBrainz riceve anche l’album, se disponibile. Per Last.fm inserisci la chiave API e premi **Save key**. La chiave viene salvata in chiaro nel file locale delle impostazioni.
+- Per usare [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API) senza chiave, avvia l’agente e spunta **MusicBrainz**. **Test API** cerca “Imagine” e verifica la risposta. Il pannello mostra richieste ed errori HTTP o di lettura della risposta nella sessione, inclusi i test.
+- L’agente seleziona una registrazione tra i primi 15 risultati tenendo conto di artista, titolo, versione e album. Cerca i generi della registrazione, poi dell’edizione dell’album e infine dell’artista. Ogni richiesta dista almeno 1,1 secondi dalla precedente. Il timeout include anche le attese. La confidenza visualizzata è una stima basata sulla fonte e sulla corrispondenza dell’album.
+- **Try first** indica quale servizio consultare per primo. Se manca una risposta utile, l’agente passa al successivo abilitato. Il timeout per servizio va da 1 a 30 secondi e parte da 6.
+- **Refresh cached tags after** imposta la validità dei tag da 1 a 365 giorni (30 inizialmente). L’agente aggiorna i dati al successivo ascolto e recupera quelli precedenti se la ricerca fallisce. Disattiva **Reuse cached tags** per ripetere la ricerca a ogni cambio di brano.
 - I risultati già salvati restano disponibili offline. Disattivando la raccolta, Track EQ usa solo regole interne e indicazioni di versione. La cache rimane sul disco.
 - **Music Library → Delete All Personal Data** cancella anche la cache, le associazioni personali e la cronologia delle preferenze. L’operazione è irreversibile.
 

@@ -79,6 +79,8 @@ impl AutoEqApp {
                     self.state.devices = devices;
                     self.state.apo_preview = apo_preview;
                 }
+                UiEvent::MusicBrainzTest(result) => self.state.mb_test = result,
+                UiEvent::AgentStatus(status) => self.state.agent_status = status,
                 UiEvent::PresetsUpdated(presets) => {
                     self.state.presets = presets;
                 }

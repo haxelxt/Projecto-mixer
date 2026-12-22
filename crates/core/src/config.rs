@@ -15,6 +15,10 @@ pub struct AppConfig {
     pub minimize_to_tray: bool,
     pub autostart_windows: bool,
     pub notifications_enabled: bool,
+    pub metadata_cache_days: u32,
+    pub agent_timeout_secs: u64,
+    pub lastfm_first: bool,
+    pub reuse_cached_tags: bool,
     pub collect_metadata: bool,
     pub enable_musicbrainz: bool,
     pub enable_lastfm: bool,
@@ -38,6 +42,10 @@ impl Default for AppConfig {
             minimize_to_tray: true,
             autostart_windows: false,
             notifications_enabled: false,
+            metadata_cache_days: 30,
+            agent_timeout_secs: 6,
+            lastfm_first: false,
+            reuse_cached_tags: true,
             collect_metadata: true,
             enable_musicbrainz: false,
             enable_lastfm: false,
@@ -120,6 +128,10 @@ mod tests {
         cfg.metadata_eq.tag_weight = 1.5;
         cfg.metadata_eq.max_gain_db = 2.2;
         cfg.collect_metadata = false;
+        cfg.agent_timeout_secs = 12;
+        cfg.metadata_cache_days = 7;
+        cfg.lastfm_first = true;
+        cfg.reuse_cached_tags = false;
         assert_eq!(
             cfg,
             toml::from_str::<AppConfig>(&toml::to_string_pretty(&cfg).unwrap()).unwrap()

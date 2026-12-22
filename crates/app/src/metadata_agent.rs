@@ -11,7 +11,8 @@ type Provider = Arc<dyn MetadataProvider>;
 pub struct Agent {
     key: Option<String>,
     task: Option<JoinHandle<()>>,
-    result: Option<oneshot::Receiver<TrackMetadataHint>>,
+    result: Option<oneshot::Receiver<(TrackMetadataHint, &'static str)>>,
+    source: &'static str,
     pub hint: Option<TrackMetadataHint>,
     musicbrainz: Arc<OnceLock<Provider>>,
     lastfm: Arc<OnceLock<Provider>>,
@@ -28,20 +29,45 @@ impl Agent {
         self.hint = None;
     }
 
+    pub fn status(&self, enabled: bool) -> String {
+        if !enabled {
+            "Stopped".into()
+        } else if self.result.is_some() {
+            "Looking up metadata".into()
+        } else if let Some(hint) = &self.hint {
+            format!(
+                "Running - {} / {} / {:.0}% / {}",
+                self.source,
+                hint.provider_name,
+                hint.confidence * 100.0,
+                hint.tags.join(", ")
+            )
+        } else if self.key.is_some() {
+            "Running - no remote tags".into()
+        } else {
+            "Running - waiting for a track".into()
+        }
+    }
+
     pub fn reset_providers(&mut self) {
         self.cancel();
         self.key = None;
         self.lastfm = Default::default();
+        self.disable_pending_writes();
     }
 
-    pub fn wipe(&mut self, db: &Database) -> autoeq_core::Result<()> {
-        self.cancel();
-        // Keep the current key so the next progress tick cannot recreate it.
+    fn disable_pending_writes(&mut self) {
         *self
             .writes_disabled
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = true;
         self.writes_disabled = Arc::new(Mutex::new(false));
+    }
+
+    pub fn wipe(&mut self, db: &Database) -> autoeq_core::Result<()> {
+        self.cancel();
+        // Keep the current key so the next progress tick cannot recreate it.
+        self.disable_pending_writes();
         db.wipe_all_personal_data()
     }
 
@@ -66,6 +92,11 @@ impl Agent {
         let mb = config.enable_musicbrainz.then(|| self.musicbrainz.clone());
         let fm = (config.enable_lastfm && !config.lastfm_api_key.trim().is_empty())
             .then(|| (self.lastfm.clone(), config.lastfm_api_key.clone()));
+        let timeout = std::time::Duration::from_secs(config.agent_timeout_secs.clamp(1, 30));
+        let lastfm_first = config.lastfm_first;
+        let offline = mb.is_none() && fm.is_none();
+        let reuse = config.reuse_cached_tags;
+        let ttl = i64::from(config.metadata_cache_days.clamp(1, 365)) * 86400;
         let (tx, rx) = oneshot::channel();
         self.result = Some(rx);
         let db = db.clone();
@@ -80,22 +111,26 @@ impl Agent {
             let cache = db.clone();
             let id = key.clone();
             let cached = tokio::task::spawn_blocking(move || {
-                match cache.get_cached_metadata(&id)? {
+                match cache.cached_metadata_age(&id)? {
                     Some(hint) => Ok(Some(hint)),
                     // Previous versions keyed the cache by artist and title alone.
-                    None => cache.get_cached_metadata(&legacy_key),
+                    None => cache.cached_metadata_age(&legacy_key),
                 }
             })
             .await;
+            let mut fallback = None;
             match cached {
-                Ok(Ok(Some(h)))
+                Ok(Ok(Some((h, age))))
                     if h.provider_name != "LocalKnowledgeBase"
                         && h.provider_name != "MediaSession" =>
                 {
-                    let _ = tx.send(h);
-                    return;
+                    if offline || (reuse && (0..ttl).contains(&age)) {
+                        let _ = tx.send((h, "cache"));
+                        return;
+                    }
+                    fallback = Some(h);
                 }
-                Ok(Ok(Some(_))) if mb.is_none() && fm.is_none() => return,
+                Ok(Ok(Some(_))) if offline => return,
                 Ok(Ok(Some(_))) => {}
                 Ok(Ok(None)) => {
                     // Persist identity even when no online service is configured or reachable.
@@ -124,16 +159,29 @@ impl Agent {
                     Arc::new(LastFmProvider::new(true, api_key.clone())) as Provider
                 })
             });
-            for provider in musicbrainz.into_iter().chain(lastfm) {
-                match provider.lookup_track(&artist, &title, Some(&album)).await {
-                    Ok(Some(hint)) => {
-                        let _ = tx.send(hint.clone());
+            let mut providers = [musicbrainz, lastfm];
+            if lastfm_first {
+                providers.reverse();
+            }
+            for provider in providers.into_iter().flatten() {
+                let lookup = provider.lookup_track(&artist, &title, Some(&album));
+                match tokio::time::timeout(timeout, lookup).await {
+                    Ok(Ok(Some(hint))) => {
+                        let _ = tx.send((hint.clone(), "online"));
                         save(db, disabled, key, hint).await;
-                        break;
+                        return;
                     }
-                    Ok(None) => {}
-                    Err(_) => tracing::warn!(provider = provider.name(), "Metadata lookup failed"),
+                    Ok(Ok(None)) => {}
+                    Err(_) => {
+                        tracing::warn!(provider = provider.name(), "Metadata lookup timed out")
+                    }
+                    Ok(Err(_)) => {
+                        tracing::warn!(provider = provider.name(), "Metadata lookup failed")
+                    }
                 }
+            }
+            if let Some(h) = fallback {
+                let _ = tx.send((h, "cache after failed refresh"));
             }
         }));
     }
@@ -141,7 +189,8 @@ impl Agent {
     pub fn poll(&mut self) -> bool {
         if let Some(rx) = &mut self.result {
             match rx.try_recv() {
-                Ok(hint) => {
+                Ok((hint, source)) => {
+                    self.source = source;
                     self.hint = Some(hint);
                     self.result = None;
                     return true;
@@ -224,6 +273,66 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn stop_restart_and_refresh_with_lastfm_timeout() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let mut agent = Agent::default();
+        let slow = Arc::new(Slow {
+            started: Notify::new(),
+            release: Notify::new(),
+        });
+        assert!(agent.musicbrainz.set(slow.clone()).is_ok());
+        let mut cfg = AppConfig {
+            enable_musicbrainz: true,
+            ..Default::default()
+        };
+        let song = track("Studio");
+        agent.observe(&song, &cfg, &db);
+        tokio::time::timeout(Duration::from_secs(3), slow.started.notified())
+            .await
+            .unwrap();
+        let old = agent.task.as_ref().unwrap().abort_handle();
+        cfg.collect_metadata = false;
+        agent.reset_providers();
+        agent.observe(&song, &cfg, &db);
+        assert!(agent.task.is_none());
+        assert_eq!(agent.status(false), "Stopped");
+        cfg.collect_metadata = true;
+        slow.release.notify_one();
+        agent.observe(&song, &cfg, &db);
+        finish(&mut agent).await;
+        assert!(old.is_finished());
+        assert!(agent.poll());
+
+        agent.reset_providers();
+        cfg.enable_lastfm = true;
+        cfg.lastfm_api_key = "test".into();
+        cfg.lastfm_first = true;
+        cfg.reuse_cached_tags = false;
+        cfg.agent_timeout_secs = 1;
+        let fm = Arc::new(Slow {
+            started: Notify::new(),
+            release: Notify::new(),
+        });
+        assert!(agent.lastfm.set(fm.clone()).is_ok());
+        slow.release.notify_one();
+        agent.observe(&song, &cfg, &db);
+        finish(&mut agent).await;
+        tokio::time::timeout(Duration::from_secs(1), fm.started.notified())
+            .await
+            .unwrap();
+        assert!(agent.poll());
+        assert!(agent.status(true).contains("Fake"));
+        assert_eq!(agent.source, "online");
+        agent.reset_providers();
+        cfg.enable_lastfm = false;
+        agent.observe(&song, &cfg, &db);
+        finish(&mut agent).await;
+        assert!(agent.poll());
+        assert_eq!(agent.source, "cache after failed refresh");
+        assert_eq!(agent.hint.as_ref().unwrap().tags, ["rock"]);
     }
 
     #[tokio::test]

@@ -54,6 +54,7 @@ pub enum AbSlot {
 /// Commands dispatched from UI to the background runtime.
 #[derive(Debug, Clone)]
 pub enum AppCommand {
+    TestMusicBrainz,
     UpdateCurve(EqCurve),
     SetMode(OperatingMode),
     SetGlobalEnabled(bool),
@@ -94,6 +95,8 @@ pub enum AppCommand {
 /// Events published by the background runtime to update UI state.
 #[derive(Debug, Clone)]
 pub enum UiEvent {
+    AgentStatus(String),
+    MusicBrainzTest(String),
     TrackUpdated {
         track: TrackInfo,
         classification: ClassificationResult,
@@ -121,6 +124,9 @@ pub enum UiEvent {
 pub struct UiState {
     pub active_tab: NavTab,
     pub config: AppConfig,
+    pub lastfm_key_draft: Option<String>,
+    pub mb_test: String,
+    pub agent_status: String,
     pub track: TrackInfo,
     pub classification: ClassificationResult,
     pub curve_a: EqCurve,

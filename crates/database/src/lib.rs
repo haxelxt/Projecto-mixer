@@ -178,26 +178,31 @@ impl Database {
     }
 
     pub fn get_cached_metadata(&self, cache_key: &str) -> Result<Option<TrackMetadataHint>> {
+        Ok(self.cached_metadata_age(cache_key)?.map(|(hint, _)| hint))
+    }
+
+    pub fn cached_metadata_age(&self, cache_key: &str) -> Result<Option<(TrackMetadataHint, i64)>> {
         let conn = self
             .conn
             .lock()
             .map_err(|e| AutoEqError::Database(e.to_string()))?;
         let row = conn
             .query_row(
-                "SELECT primary_genre, subgenre, secondary_genres_json, tags_json, provider_name, confidence
+                "SELECT primary_genre, subgenre, secondary_genres_json, tags_json, provider_name, confidence,
+                 COALESCE(unixepoch() - unixepoch(updated_at), 9223372036854775807)
                  FROM metadata_cache WHERE cache_key = ?1",
                 params![cache_key],
                 |r| {
                     let sec_json: String = r.get(2)?;
                     let tags_json: String = r.get(3)?;
-                    Ok(TrackMetadataHint {
+                    Ok((TrackMetadataHint {
                         primary_genre: r.get(0)?,
                         subgenre: r.get(1)?,
                         secondary_genres: serde_json::from_str(&sec_json).unwrap_or_default(),
                         tags: serde_json::from_str(&tags_json).unwrap_or_default(),
                         provider_name: r.get(4)?,
                         confidence: r.get(5)?,
-                    })
+                    }, r.get(6)?))
                 },
             )
             .optional()
@@ -350,6 +355,38 @@ fn str_to_scope(raw: &str) -> OverrideScope {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_age_tracks_expiry_and_refresh() {
+        let db = Database::open_in_memory().expect("db");
+        let hint = TrackMetadataHint {
+            primary_genre: Some("rock".into()),
+            subgenre: None,
+            secondary_genres: vec![],
+            tags: vec![],
+            provider_name: "MusicBrainz".into(),
+            confidence: 0.9,
+        };
+        db.put_cached_metadata("song", &hint).expect("cache");
+        let age = || {
+            db.cached_metadata_age("song")
+                .expect("read")
+                .expect("hit")
+                .1
+        };
+        assert!((0..60).contains(&age()));
+        db.conn
+            .lock()
+            .expect("lock")
+            .execute(
+                "UPDATE metadata_cache SET updated_at=datetime('now','-31 days')",
+                [],
+            )
+            .expect("age");
+        assert!(age() > 30 * 86400);
+        db.put_cached_metadata("song", &hint).expect("refresh");
+        assert!((0..60).contains(&age()));
+    }
 
     #[test]
     fn crud_export_and_wipe_work() {
