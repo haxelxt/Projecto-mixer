@@ -1,82 +1,132 @@
-# AutoEQ
+# AutoEQ · Projecto-mixer
 
-**AutoEQ** is a native Windows desktop application in Rust (Edition 2024) that detects the track currently playing in **Spotify Desktop** (via Windows GSMTC) and automatically applies an appropriate 10-band equalization curve through **Equalizer APO**.
+AutoEQ è un equalizzatore a 10 bande scritto in Rust. Su Windows riconosce il brano in riproduzione su Spotify Desktop attraverso i controlli multimediali di sistema (GSMTC) e applica la curva tramite Equalizer APO. Per riconoscere il brano non servono credenziali API di Spotify.
 
-To allow cross-platform development and source-level testing before building Windows executables or installers, AutoEQ cleanly separates platform-agnostic logic from Windows-only APIs (`#[cfg(target_os = "windows")]`) and includes a ready-to-run **Docker + noVNC** development environment with simulated media/audio backends and a **Local Audio File DSP Tester**.
+**Track EQ** calcola una curva per il brano corrente combinando genere, tag e indicazioni sulla versione. L’app può lavorare offline. Se abiliti i servizi online, l’agente cerca informazioni aggiuntive in background mentre la riproduzione prosegue.
 
-## Highlights
-- **Zero Spotify Credentials Required**: Uses Windows Global System Media Transport Controls (GSMTC) events locally on Windows, and an interactive `SimulatedMediaSource` inside Linux/Docker containers.
-- **Multi-Level Smart Classification**: Distinguishes songs even by the same artist (e.g., *Metallica — Master of Puppets* → Thrash Metal vs *Metallica — Nothing Else Matters* → Acoustic Rock) with transparent explanations and confidence scores.
-- **Safe Equalizer APO Integration**: Backs up existing `config.txt` before adding an explicit `Include: autoeq.txt` hook, writes `GraphicEQ` curves atomically, calculates preamp headroom to prevent clipping, and restores neutral EQ on bypass/pause/exit.
-- **Local Audio File DSP Tester**: Load `.wav` files (or generate calibrated test tones) to run the real 10-band biquad IIR cascade and `rustfft` spectral analyzer in-container, verify RMS/peak/headroom, and export processed WAV files.
-- **38+ Conservative Presets**: Stored in editable TOML files under `assets/presets/`, with JSON/TOML import & export, A/B comparison, and per-track/album/artist/genre/device overrides in SQLite.
-- **Studio Dark UI**: Built with `egui`/`eframe` using a custom anthracite, emerald, and cyan theme.
+> **Ambito dell’effetto audio**
+>
+> Equalizer APO modifica tutto l’audio del dispositivo di uscita configurato, comprese le altre applicazioni. Su Linux e in Docker, AutoEQ simula il lettore e l’uscita di sistema. Puoi comunque elaborare file WAV reali.
 
-## Workspace Layout
-- `crates/core`: Shared models, 10-band geometry, modes, traits (`AudioBackend`, `MediaSource`, `MetadataProvider`)
-- `crates/dsp`: Biquad IIR cascade, frequency response, headroom compensation, interpolation, `rustfft` analyzer
-- `crates/presets`: 38+ built-in TOML presets + JSON/TOML import/export
-- `crates/metadata`: Title normalization, curated rules, optional rate-limited MusicBrainz/Last.fm providers
-- `crates/classifier`: 8-level priority classification engine
-- `crates/database`: Local SQLite persistence (`rusqlite` bundled)
-- `crates/spotify`: Windows GSMTC listener (`#[cfg(target_os = "windows")]`) + `SimulatedMediaSource`
-- `crates/audio`: Equalizer APO & WASAPI devices (`#[cfg(target_os = "windows")]`) + `SimulatedAudioBackend` + `LocalFileDspProcessor`
-- `crates/platform_windows`: Windows single-instance mutex, tray & autostart (`#[cfg(target_os = "windows")]`) + portable XDG/container implementation
-- `crates/ui`: Custom `egui`/`eframe` desktop interface
-- `crates/app`: Main binary (`autoeq`)
+## Primo avvio su Windows
 
----
+1. Installa [Rust stabile](https://rustup.rs/) con supporto all’edizione 2024 e gli strumenti di compilazione C++ di Visual Studio per il target MSVC.
+2. Installa [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) e abilitalo sul dispositivo di ascolto. Riavvia Windows se richiesto.
+3. Dalla radice del repository avvia AutoEQ con il comando seguente.
 
-## Container Development & noVNC Quickstart (Docker)
-
-### 1. Build and Start the Container
 ```powershell
+cargo run --locked -p autoeq
+```
+
+4. Segui la procedura guidata oppure apri **Audio Devices → Setup Equalizer APO Integration**. AutoEQ crea una copia di sicurezza di `config.txt` prima di aggiungere la direttiva `Include: autoeq.txt`. Il file dedicato contiene il preamplificatore e i guadagni delle bande.
+5. Avvia un brano in Spotify Desktop. Nella **Dashboard** verifica il titolo, la modalità **Auto**, lo stato **EQ ON** e i criteri usati per la curva.
+
+Per confrontare il risultato con il suono originale usa **Bypass**. Per riportare a zero il contributo di AutoEQ puoi anche scegliere **Audio Devices → Restore Neutral EQ**.
+
+## Dal cambio di brano alla curva
+
+Il diagramma mostra il percorso delle informazioni in modalità automatica. Il segnale audio resta sul dispositivo. L’agente lavora sui metadati.
+
+```mermaid
+flowchart TD
+    A["Spotify Desktop o lettore simulato"] --> B["Titolo, artista e album"]
+    B --> C["Regole locali e preferenze salvate"]
+    B -.-> D["Agente in background"]
+    D <-->|Lettura e salvataggio| E[("Cache SQLite")]
+    D -->|Se abilitati e senza risultati in cache| F["MusicBrainz e poi Last.fm se necessario"]
+    F -->|Generi e tag| D
+    C --> G{"Come scegliere la curva?"}
+    G -->|Preferenza applicabile| H["Curva salvata"]
+    G -->|Track EQ attivo| I["Calcolo dei 10 guadagni"]
+    G -->|Track EQ disattivato| J["Selezione del preset"]
+    D -.->|Aggiornamento per il solo brano corrente| G
+    H --> K["Intensità e compensazione del preamplificatore"]
+    I --> K
+    J --> K
+    K --> L["Equalizer APO su Windows"]
+    K --> M["Uscita simulata su Linux e Docker"]
+```
+
+AutoEQ applica subito le regole locali. Se arrivano nuovi metadati, può aggiornare la curva al successivo controllo del lettore, normalmente entro un secondo dalla disponibilità del risultato. Al cambio di brano annulla la ricerca precedente e scarta le risposte obsolete.
+
+## Regolare Track EQ
+
+Apri **Settings → Track EQ**. Le modifiche vengono salvate e applicate al brano corrente al successivo aggiornamento del lettore. **Current track** mostra la curva e i descrittori utilizzati. **Reset Track EQ** ripristina i valori iniziali.
+
+| Controllo nella GUI | Valore iniziale | Effetto |
+| --- | ---: | --- |
+| Generate a curve from metadata | Attivo | Disattivalo per tornare alla selezione tra i preset |
+| Genre and subgenre | 1,00 | Peso relativo del genere e del sottogenere |
+| Tags and secondary genres | 0,75 | Peso dei tag e dei generi secondari |
+| Version | 1,00 | Peso di indicazioni come `(Live)`, `[Acoustic]` o `- Remix` |
+| Bass, Warmth, Presence, Air | 1,00 ciascuno | Moltiplicatori per bassi, calore, presenza e brillantezza |
+| Minimum confidence | 0,45 | Esclude le informazioni con affidabilità inferiore alla soglia |
+| Reduce changes for less certain matches | Attivo | Attenua il contributo delle informazioni meno affidabili |
+| Maximum boost or cut | ±3 dB | Limita il guadagno di ogni banda prima dell’intensità globale |
+| Intensity, nella barra inferiore | 80% | Scala l’intera curva |
+
+**Esempio.** Per confrontare una registrazione in studio con una versione dal vivo, lascia invariati i pesi di genere e tag. Porta **Version** a zero per escludere l’indicazione `(Live)`, poi ripristinalo a 1,00 e confronta le curve. Se le alte sono troppo presenti, riduci **Air**. Per attenuare tutta la correzione usa **Intensity**.
+
+### Come vengono calcolati i guadagni
+
+Il motore considera una sola volta ogni descrittore riconosciuto. Combina i contributi su quattro regioni sovrapposte, centrate a 63 Hz, 315 Hz, 2,4 kHz e 11 kHz. Calcola poi il guadagno alle dieci frequenze dell’equalizzatore, da 31 Hz a 16 kHz. La compensazione automatica del preamplificatore stima il margine necessario per ridurre il rischio di clipping.
+
+La confidenza rappresenta l’affidabilità assegnata alla fonte o alla regola. **Track EQ non misura lo spettro della musica in riproduzione.** Due brani con gli stessi descrittori possono ricevere la stessa curva. In assenza di informazioni riconosciute sopra la soglia, il motore mantiene una curva piatta.
+
+### Modalità e preferenze
+
+- **Auto** e **Personal** condividono il calcolo Track EQ. Le associazioni riconosciute per brano, album o artista mantengono la curva salvata. Personal non apprende ancora automaticamente dai ritocchi.
+- **Manual** permette di regolare direttamente le bande e il preamplificatore. **Bypass** esclude la correzione.
+- **Adaptive** è riservata alla futura elaborazione dinamica all’interno del brano.
+- **Presets** contiene [38 profili integrati](assets/presets/). Con una curva generata attiva, **Export Track EQ** la salva in TOML o JSON. Per richiamare una curva su un brano specifico usa **Save Preset / Override → Save & Bind Override** e scegli l’ambito del brano.
+
+## Agente, cache e privacy
+
+In **Settings → Metadata agent** puoi controllare la raccolta separatamente dal calcolo della curva.
+
+- La raccolta locale è attiva per impostazione predefinita. SQLite conserva artista, titolo e album nella chiave della cache e, quando disponibili, generi, tag, fonte e confidenza. L’agente salta pubblicità, podcast e brani privi di titolo o artista.
+- **MusicBrainz** e **Last.fm** sono disattivati inizialmente. Se li abiliti, l’agente invia ai servizi i dati identificativi del brano. Last.fm richiede una chiave API personale e interviene se MusicBrainz è disabilitato, non trova risultati o fallisce.
+- I risultati già salvati restano disponibili offline. Disattivando la raccolta, Track EQ usa solo regole interne e indicazioni di versione. La cache rimane sul disco.
+- **Music Library → Delete All Personal Data** cancella anche la cache, le associazioni personali e la cronologia delle preferenze. L’operazione è irreversibile.
+
+## Provare AutoEQ su Linux o in Docker
+
+Su Linux con una sessione grafica, Rust stabile, compilatore C/C++ e librerie grafiche disponibili, avvia `cargo run --locked -p autoeq`. Su Windows puoi forzare la simulazione impostando `AUTOEQ_SIMULATE=1` prima dell’avvio.
+
+Per usare il desktop incluso nel container, installa Docker con Compose ed esegui dalla radice del progetto i due comandi seguenti.
+
+```sh
 docker compose up --build -d
+docker compose exec autoeq-dev cargo run --locked -p autoeq
 ```
 
-### 2. Open the GUI via noVNC
-Open your browser at:
-```text
-http://localhost:6080/vnc.html
-```
-Click **Connect** (no password required).
+Apri `http://localhost:6080/vnc.html`, seleziona **Connect** e cambia brano dal **Simulated Spotify Deck**. Per arrestare l’ambiente esegui `docker compose down`. In VS Code puoi anche usare **Reopen in Container** con la [configurazione inclusa](.devcontainer/devcontainer.json).
 
-### 3. Run Tests & Lints Inside the Container
-```powershell
-docker compose exec autoeq-dev cargo fmt --check
-docker compose exec autoeq-dev cargo clippy --workspace --all-targets
-docker compose exec autoeq-dev cargo test --workspace
-```
+> **Sicurezza del desktop di sviluppo**
+>
+> La configurazione Compose pubblica le porte 5900 e 6080 e il server VNC funziona senza password. Usa una macchina isolata o limita entrambe le porte all’interfaccia locale prima di avviare il container su una rete condivisa.
 
-### 4. Launch the AutoEQ Desktop UI Inside noVNC
-```powershell
-docker compose exec autoeq-dev cargo run -p autoeq
-```
-Or start the container with auto-launch enabled:
-```powershell
-$env:AUTOEQ_AUTORUN="1"; docker compose up -d
+### Verificare il DSP con un file WAV
+
+In **Diagnostics → Local Audio File DSP Tester** seleziona un WAV o genera un segnale di prova. Applica la curva corrente, confronta i livelli RMS e di picco prima e dopo l’elaborazione, osserva lo spettro FFT ed esporta il WAV elaborato. In Docker la cartella del repository è montata in `/workspace`.
+
+## Sviluppo e verifiche
+
+```sh
+cargo build --locked -p autoeq
+cargo fmt --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 ```
 
-### 5. VS Code Dev Container
-Open the folder in VS Code and select **Reopen in Container** (`.devcontainer/devcontainer.json`). Port `6080` forwards automatically.
+Per eseguire gli stessi controlli nel container, anteponi `docker compose exec autoeq-dev` a ogni comando. I test coprono anche le risposte tardive dei servizi, la persistenza della cache, i limiti di guadagno e il caricamento delle configurazioni precedenti. L’integrazione con Spotify Desktop ed Equalizer APO richiede una verifica su Windows.
 
-### 6. Testing the DSP Engine with Local Audio Files
-Inside the container (or on Windows):
-- Open the **Audio Devices** or **Equalizer** view in AutoEQ, or use the **Local File DSP Tester** panel in **Diagnostics** / **Equalizer** to select a `.wav` file (or generate a test signal), process it through the active 10-band biquad EQ curve + headroom compensator, inspect real pre/post RMS, peak, and FFT spectrum frames, and write a processed `.wav` file.
-- You can also place `.wav` files in a `samples/` directory in the workspace; it is mounted directly at `/workspace/samples` inside the container.
+| Dove intervenire | Codice |
+| --- | --- |
+| Coordinamento e raccolta asincrona | [Applicazione](crates/app/src/main.rs) · [Agente](crates/app/src/metadata_agent.rs) |
+| Riconoscimento e calcolo della curva | [Metadati](crates/metadata/src/) · [Classificatore](crates/classifier/src/lib.rs) · [Track EQ](crates/classifier/src/metadata_eq.rs) |
+| Configurazione e dati locali | [Impostazioni](crates/core/src/config.rs) · [SQLite](crates/database/src/) · [Preset](crates/presets/src/) |
+| Audio e integrazione di sistema | [DSP](crates/dsp/src/) · [Audio](crates/audio/src/) · [Spotify](crates/spotify/src/) · [Windows](crates/platform_windows/src/) |
+| Interfaccia grafica | [Viste egui](crates/ui/src/views.rs) |
 
----
-
-## Windows Native Check / Test
-```powershell
-cargo check --workspace
-cargo test --workspace
-```
-*(Windows release binary and installer packaging are intentionally deferred until explicitly requested.)*
-
-## Documentation
-- [ARCHITECTURE.md](ARCHITECTURE.md)
-- [ROADMAP.md](ROADMAP.md)
-- [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
-- [docs/FEATURE_CHECKLIST.md](docs/FEATURE_CHECKLIST.md)
-# Projecto-mixer
+Altri documenti del progetto · [Architettura](ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [Piano di implementazione](docs/IMPLEMENTATION_PLAN.md) · [Elenco delle funzionalità](docs/FEATURE_CHECKLIST.md)
