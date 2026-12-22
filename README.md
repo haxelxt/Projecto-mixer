@@ -1,31 +1,38 @@
 # AutoEQ · Projecto-mixer
 
-AutoEQ è un equalizzatore a 10 bande scritto in Rust. Su Windows riconosce il brano in riproduzione su Spotify Desktop attraverso i controlli multimediali di sistema (GSMTC) e applica la curva tramite Equalizer APO. Per riconoscere il brano non servono credenziali API di Spotify.
+AutoEQ è un equalizzatore a 10 bande scritto in Rust. Su Windows riconosce il brano in riproduzione su Spotify Desktop attraverso i controlli multimediali di sistema (GSMTC) e applica la curva tramite WASAPI e il DSP interno. Per riconoscere il brano non servono credenziali API di Spotify.
 
 **Track EQ** calcola una curva per il brano corrente combinando genere, tag e indicazioni sulla versione. L’app può lavorare offline. Se abiliti i servizi online, l’agente cerca informazioni aggiuntive in background mentre la riproduzione prosegue.
 
 > **Ambito dell’effetto audio**
 >
-> Equalizer APO modifica tutto l’audio del dispositivo di uscita configurato, comprese le altre applicazioni. Su Linux e in Docker, AutoEQ simula il lettore e l’uscita di sistema. Puoi comunque elaborare file WAV reali.
+> AutoEQ elabora il mix di una seconda uscita Windows e lo riproduce sul dispositivo predefinito. Occorrono due uscite distinte. I flussi protetti o esclusivi possono essere esclusi dalla cattura.
 
 ## Primo avvio su Windows
 
+Se hai AutoEQ.exe puoi avviarlo direttamente e seguire i punti 2, 4 e 5. Rust e npm servono solo per lo sviluppo.
+
 1. Installa [Rust stabile](https://rustup.rs/) con supporto all’edizione 2024 e gli strumenti di compilazione C++ di Visual Studio per il target MSVC.
-2. Installa [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) e abilitalo sul dispositivo di ascolto. Riavvia Windows se richiesto.
+2. Imposta le cuffie come uscita predefinita. In **Impostazioni > Sistema > Audio > Mixer volume** assegna Spotify e le altre app da equalizzare a una seconda uscita, per esempio un monitor HDMI. Per evitare il doppio ascolto, silenzia fisicamente gli altoparlanti del monitor lasciando attivo il volume Windows.
 3. Dalla radice del repository avvia AutoEQ con il comando seguente.
 
 ```powershell
 cargo run --locked -p autoeq
 ```
 
-4. Segui la procedura guidata oppure apri **Audio Devices → Setup Equalizer APO Integration**. AutoEQ crea una copia di sicurezza di `config.txt` prima di aggiungere la direttiva `Include: autoeq.txt`. Il file dedicato contiene il preamplificatore e i guadagni delle bande.
+4. In **Audio Devices** premi **Use as source** sulla seconda uscita. Controlla il percorso indicato e inizia a volume basso. Ripeti la selezione a ogni avvio. **Stop routing** interrompe il flusso. Per tornare alla riproduzione diretta ripristina le uscite delle app nel mixer Windows.
 5. Avvia un brano in Spotify Desktop. Nella **Dashboard** verifica il titolo, la modalità **Auto**, lo stato **EQ ON** e i criteri usati per la curva.
 
 Per confrontare il risultato con il suono originale usa **Bypass**. Per riportare a zero il contributo di AutoEQ puoi anche scegliere **Audio Devices → Restore Neutral EQ**.
 
 ## Avvio con npm
 
-Con Node.js e npm installati, oltre ai prerequisiti Rust, esegui `npm start` o `npm run dev` dalla radice del progetto. Cargo compila AutoEQ e apre la finestra desktop. La prima compilazione può richiedere alcuni minuti. Non serve `npm install`.
+Con Node.js, npm e gli strumenti di compilazione Rust installati, chiudi eventuali istanze di AutoEQ anche dalla barra delle applicazioni. Dalla radice del progetto scegli una modalità.
+
+- `npm run dev` e `npm start` avviano la modalità normale. Su Windows segui la procedura sopra per applicare le curve con WASAPI.
+- `npm run simulate` avvia AutoEQ con brani e audio simulati (`--simulate`). Il suono del sistema rimane invariato.
+
+La prima compilazione può richiedere alcuni minuti. Non serve `npm install`.
 
 Per eseguire i test di tutto il workspace Rust usa `npm test`.
 
@@ -49,7 +56,7 @@ flowchart TD
     H --> K["Intensità e compensazione del preamplificatore"]
     I --> K
     J --> K
-    K --> L["Equalizer APO su Windows"]
+    K --> L["DSP interno e WASAPI su Windows"]
     K --> M["Uscita simulata su Linux e Docker"]
 ```
 
@@ -125,7 +132,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-Per eseguire gli stessi controlli nel container, anteponi `docker compose exec autoeq-dev` a ogni comando. I test coprono anche le risposte tardive dei servizi, la persistenza della cache, i limiti di guadagno e il caricamento delle configurazioni precedenti. L’integrazione con Spotify Desktop ed Equalizer APO richiede una verifica su Windows.
+Per eseguire gli stessi controlli nel container, anteponi `docker compose exec autoeq-dev` a ogni comando. I test coprono anche le risposte tardive dei servizi, la persistenza della cache, i limiti di guadagno e il caricamento delle configurazioni precedenti. L’integrazione con Spotify Desktop e WASAPI richiede una verifica su Windows.
 
 | Dove intervenire | Codice |
 | --- | --- |

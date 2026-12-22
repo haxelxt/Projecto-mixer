@@ -7,6 +7,11 @@ use async_trait::async_trait;
 pub trait AudioBackend: Send + Sync {
     fn name(&self) -> &str;
 
+    /// Start routing from a render endpoint, or stop when no source is supplied.
+    async fn route_audio(&self, _source: Option<String>) -> Result<BackendStatus> {
+        self.inspect_status().await
+    }
+
     /// Checks environment availability, permissions, and current status.
     async fn inspect_status(&self) -> Result<BackendStatus>;
 

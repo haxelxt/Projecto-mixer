@@ -4,6 +4,7 @@
   "scripts": {
     "start": "cargo run --locked -p autoeq",
     "dev": "npm start",
+    "simulate": "cargo run --locked -p autoeq -- --simulate",
     "test": "cargo test --locked --workspace"
   }
 }

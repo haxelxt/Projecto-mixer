@@ -75,7 +75,7 @@ pub fn enumerate_render_devices() -> Result<Vec<AudioDeviceInfo>> {
 }
 
 /// SAFETY: Caller must hold a valid `IMMDevice` COM pointer on an initialized COM thread.
-unsafe fn read_device_id(device: &IMMDevice) -> Option<String> {
+pub(crate) unsafe fn read_device_id(device: &IMMDevice) -> Option<String> {
     let pwstr = unsafe { device.GetId().ok()? };
     let text = unsafe { pwstr.to_string().ok() };
     unsafe { CoTaskMemFree(Some(pwstr.0 as *const _)) };

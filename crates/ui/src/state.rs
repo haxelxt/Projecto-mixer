@@ -75,7 +75,7 @@ pub enum AppCommand {
         preset: Preset,
         path: std::path::PathBuf,
     },
-    SetupAudioIntegration,
+    RouteAudio(Option<String>),
     RestoreNeutral,
     RefreshBackend,
     UpdateConfig(AppConfig),

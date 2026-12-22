@@ -12,3 +12,6 @@ pub use local_file_dsp::{
     LocalFileDspReport, TestSignalKind, generate_test_wav, process_wav_with_curve,
 };
 pub use simulated::SimulatedAudioBackend;
+
+#[cfg(windows)]
+pub mod native;

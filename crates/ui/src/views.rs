@@ -588,8 +588,8 @@ pub fn render_devices_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<App
                 if ui.button("Restore Neutral EQ").clicked() {
                     let _ = cmd_tx.send(AppCommand::RestoreNeutral);
                 }
-                if ui.button("Setup Equalizer APO Integration").clicked() {
-                    let _ = cmd_tx.send(AppCommand::SetupAudioIntegration);
+                if state.backend_status.active && !state.backend_status.is_simulated && ui.button("Stop routing").clicked() {
+                    let _ = cmd_tx.send(AppCommand::RouteAudio(None));
                 }
             });
         });
@@ -624,6 +624,12 @@ pub fn render_devices_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<App
                 .strong()
                 .color(TEXT_PRIMARY),
         );
+        if !state.backend_status.is_simulated {
+            ui.label("In Windows Volume Mixer, send Spotify or other apps to a spare output. Silence its physical speakers. Select that source below. Listen on your Windows default output.");
+            if let Some(route) = &state.backend_status.active_device_name {
+                ui.label(format!("Route: {route}"));
+            }
+        }
         for dev in &state.devices {
             egui::Frame::new()
                 .fill(BG_ELEVATED)
@@ -632,14 +638,15 @@ pub fn render_devices_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<App
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
+                            if !state.backend_status.is_simulated && !dev.is_default && ui.button("Use as source").clicked() {
+                                let _ = cmd_tx.send(AppCommand::RouteAudio(Some(dev.id.clone())));
+                            }
                             ui.label(RichText::new(&dev.name).strong().color(TEXT_PRIMARY));
                             ui.label(
                                 RichText::new(format!(
-                                    "{} Hz • {} ch • Default: {} • APO Hooked: {}",
-                                    dev.sample_rate_hz,
-                                    dev.channels,
-                                    if dev.is_default { "Yes" } else { "No" },
-                                    if dev.apo_hooked { "Yes" } else { "Unknown/No" }
+                                    "{} Hz / {} ch / {}",
+                                    dev.sample_rate_hz, dev.channels,
+                                    if dev.is_default { "Listening output" } else { "Source" }
                                 ))
                                 .size(11.5)
                                 .color(TEXT_SECONDARY),
@@ -808,15 +815,6 @@ pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<Ap
                     .changed();
             });
         });
-        ui.horizontal(|ui| {
-            ui.label("Custom Equalizer APO config folder (optional):");
-            if ui
-                .text_edit_singleline(&mut state.config.eq_apo_config_dir)
-                .changed()
-            {
-                changed = true;
-            }
-        });
 
         if changed {
             let _ = cmd_tx.send(AppCommand::UpdateConfig(state.config.clone()));
@@ -916,7 +914,7 @@ pub fn render_diagnostics_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender
         ui.add_space(8.0);
         card_frame().show(ui, |ui| {
             ui.label(
-                RichText::new("Active Equalizer APO Output Preview")
+                RichText::new("Curve preview (APO export format)")
                     .size(14.5)
                     .strong()
                     .color(TEXT_PRIMARY),
@@ -1055,24 +1053,18 @@ pub fn render_wizard_modal(ctx: &egui::Context, state: &mut UiState, cmd_tx: &Se
             );
             ui.add_space(6.0);
             ui.label(
-                "AutoEQ uses Equalizer APO on Windows via a dedicated 'Include: autoeq.txt' directive. \
-                 Your existing config.txt is backed up as 'config.txt.autoeq.bak' before any edit.",
+                "Open Audio Devices and select a spare output as your source. Send apps to that output in Windows Volume Mixer.",
             );
             ui.add_space(6.0);
             ui.label(
                 RichText::new(
-                    "Note: Equalizer APO applies to all system audio on the selected output device.",
+                    "Listen through the default output. Silence the source speakers separately to avoid hearing both signals.",
                 )
                 .color(ACCENT_AMBER),
             );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Configure Integration Safely").clicked() {
-                    let _ = cmd_tx.send(AppCommand::SetupAudioIntegration);
-                    state.config.first_run_completed = true;
-                    let _ = cmd_tx.send(AppCommand::UpdateConfig(state.config.clone()));
-                    state.wizard_open = false;
-                }
+
                 if ui.button("Later / Continue").clicked() {
                     state.config.first_run_completed = true;
                     let _ = cmd_tx.send(AppCommand::UpdateConfig(state.config.clone()));

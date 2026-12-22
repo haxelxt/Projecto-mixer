@@ -72,11 +72,7 @@ impl AutoEqApp {
                     devices,
                     apo_preview,
                 } => {
-                    if !self.state.config.first_run_completed
-                        && !status.is_simulated
-                        && status.eq_apo_installed
-                        && !status.eq_apo_include_configured
-                    {
+                    if !self.state.config.first_run_completed && !status.is_simulated {
                         self.state.wizard_open = true;
                     }
                     self.state.backend_status = status;
@@ -293,9 +289,9 @@ impl eframe::App for AutoEqApp {
                                 if self.state.backend_status.is_simulated {
                                     "Simulated Engine"
                                 } else if self.state.backend_status.active {
-                                    "APO Active"
+                                    "EQ routing active"
                                 } else {
-                                    "APO Standby"
+                                    "EQ standby"
                                 },
                                 sr,
                                 ch

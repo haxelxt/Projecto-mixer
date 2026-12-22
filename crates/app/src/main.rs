@@ -65,7 +65,8 @@ fn main() -> eframe::Result<()> {
     let overrides = db.list_overrides().unwrap_or_default();
     let pref_events = db.list_preference_events().unwrap_or_default();
 
-    let force_sim = std::env::var("AUTOEQ_CONTAINER").ok().as_deref() == Some("1")
+    let force_sim = std::env::args_os().skip(1).any(|arg| arg == "--simulate")
+        || std::env::var("AUTOEQ_CONTAINER").ok().as_deref() == Some("1")
         || std::env::var("AUTOEQ_SIMULATE").ok().as_deref() == Some("1")
         || !cfg!(target_os = "windows");
 
@@ -125,12 +126,7 @@ fn main() -> eframe::Result<()> {
     } else {
         #[cfg(target_os = "windows")]
         {
-            let custom_dir = if config.eq_apo_config_dir.trim().is_empty() {
-                None
-            } else {
-                Some(std::path::PathBuf::from(config.eq_apo_config_dir.trim()))
-            };
-            Arc::new(autoeq_audio::EqualizerApoBackend::new(custom_dir))
+            Arc::new(autoeq_audio::native::NativeBackend::default())
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -329,6 +325,7 @@ async fn run_background_worker(
             });
         };
 
+    let _ = backend.apply_curve(&active_curve).await;
     refresh_backend(Arc::clone(&backend), event_tx.clone(), active_curve.clone());
 
     loop {
@@ -485,7 +482,7 @@ async fn run_background_worker(
                         }
                     }
                 }
-                UiCommand::SetupAudioIntegration => match backend.setup_integration().await {
+                UiCommand::RouteAudio(source) => match backend.route_audio(source).await {
                     Ok(status) => {
                         let devices = backend.list_devices().await.unwrap_or_default();
                         let _ = event_tx.send(RuntimeUiEvent::BackendUpdated {
@@ -494,13 +491,18 @@ async fn run_background_worker(
                             apo_preview: format_equalizer_apo_config(&active_curve),
                         });
                         let _ = event_tx.send(RuntimeUiEvent::Toast {
-                            message: "Audio integration configured safely.".to_string(),
+                            message: "Audio routing updated.".to_string(),
                             is_error: false,
                         });
                     }
                     Err(err) => {
+                        refresh_backend(
+                            Arc::clone(&backend),
+                            event_tx.clone(),
+                            active_curve.clone(),
+                        );
                         let _ = event_tx.send(RuntimeUiEvent::Toast {
-                            message: format!("Setup failed: {err}"),
+                            message: format!("Routing failed: {err}"),
                             is_error: true,
                         });
                     }
