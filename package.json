@@ -1,0 +1,9 @@
+{
+  "name": "autoeq",
+  "private": true,
+  "scripts": {
+    "start": "cargo run --locked -p autoeq",
+    "dev": "npm start",
+    "test": "cargo test --locked --workspace"
+  }
+}

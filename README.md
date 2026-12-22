@@ -23,6 +23,12 @@ cargo run --locked -p autoeq
 
 Per confrontare il risultato con il suono originale usa **Bypass**. Per riportare a zero il contributo di AutoEQ puoi anche scegliere **Audio Devices → Restore Neutral EQ**.
 
+## Avvio con npm
+
+Con Node.js e npm installati, oltre ai prerequisiti Rust, esegui `npm start` o `npm run dev` dalla radice del progetto. Cargo compila AutoEQ e apre la finestra desktop. La prima compilazione può richiedere alcuni minuti. Non serve `npm install`.
+
+Per eseguire i test di tutto il workspace Rust usa `npm test`.
+
 ## Dal cambio di brano alla curva
 
 Il diagramma mostra il percorso delle informazioni in modalità automatica. Il segnale audio resta sul dispositivo. L’agente lavora sui metadati.
