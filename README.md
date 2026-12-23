@@ -34,4 +34,4 @@ Installa [Rust stabile](https://rustup.rs/) e, su Windows, gli strumenti C++ di 
 
 Il codice è distribuito con [licenza MIT](LICENSE). Il catalogo deriva dal [dataset di Oleg Fostenko](https://zenodo.org/records/11453410) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Consulta le [licenze delle dipendenze Windows](winbuild/LICENZE.txt).
 
-Prima di ridistribuire l’eseguibile, documenta la provenienza e la licenza di `assets/rickroll.ico`.
+
