@@ -173,6 +173,7 @@ impl AudioBackend for EqualizerApoBackend {
             eq_apo_writable: writable,
             sample_rate_hz: default_dev.map(|d| d.sample_rate_hz),
             channels: default_dev.map(|d| d.channels),
+            active_output_id: None,
             active_device_name: default_dev.map(|d| d.name.clone()),
             config_path: cfg_str,
             warning_message,

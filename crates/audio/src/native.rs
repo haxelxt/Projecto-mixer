@@ -188,7 +188,9 @@ impl AudioBackend for NativeBackend {
     }
 
     async fn list_devices(&self) -> Result<Vec<AudioDeviceInfo>> {
-        enumerate_render_devices()
+        tokio::task::spawn_blocking(enumerate_render_devices)
+            .await
+            .map_err(|e| AutoEqError::AudioBackend(e.to_string()))?
     }
 
     async fn apply_curve(&self, curve: &EqCurve) -> Result<()> {
@@ -274,6 +276,7 @@ impl AudioBackend for NativeBackend {
             connected: true,
             active: true,
             warning_message: None,
+            active_output_id: Some(dst.id.clone()),
             active_device_name: Some(route),
             sample_rate_hz: Some(rate),
             channels: Some(2),
@@ -333,6 +336,9 @@ fn pump(
         let render: IAudioRenderClient = output.GetService()?;
         let capacity = output.GetBufferSize()?;
         let mut buffer = vec![0.0f32; input.GetBufferSize()? as usize * 2];
+        let mut queue = crate::clock_buffer::ClockBuffer::new(rate, buffer.len() / 2);
+        let mut rendered = vec![0.0f32; capacity as usize * 2];
+        let mut last_packet = Instant::now();
         let mut processor = TenBandEqProcessor::new(rate as f32);
         processor.update_curve(&curve);
         input.Start()?;
@@ -345,39 +351,42 @@ fn pump(
                 Err(mpsc::TryRecvError::Disconnected) => break,
                 Err(mpsc::TryRecvError::Empty) => (),
             }
-            if capture.GetNextPacketSize()? == 0 {
-                thread::sleep(Duration::from_millis(3));
-                continue;
+            let packet = capture.GetNextPacketSize()? as usize;
+            let padding = output.GetCurrentPadding()?;
+            let can_capture = packet > 0 && packet <= queue.room();
+            if can_capture {
+                let mut data = std::ptr::null_mut();
+                let (mut frames, mut flags) = (0, 0);
+                capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                if frames > 0 {
+                    let samples = &mut buffer[..frames as usize * 2];
+                    if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                        samples.fill(0.);
+                    } else {
+                        std::ptr::copy_nonoverlapping(
+                            data.cast::<f32>(),
+                            samples.as_mut_ptr(),
+                            samples.len(),
+                        );
+                    }
+                    capture.ReleaseBuffer(frames)?;
+                    tap.capture(samples, rate);
+                    processor.process_stereo_interleaved(samples);
+                    queue.push(samples, padding as usize);
+                    last_packet = Instant::now();
+                }
             }
-            let mut data = std::ptr::null_mut();
-            let (mut frames, mut flags) = (0, 0);
-            capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-            if frames == 0 {
-                continue;
-            }
-            let samples = &mut buffer[..frames as usize * 2];
-            if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                samples.fill(0.0);
-            } else {
-                std::ptr::copy_nonoverlapping(
-                    data.cast::<f32>(),
-                    samples.as_mut_ptr(),
-                    samples.len(),
-                );
-            }
-            capture.ReleaseBuffer(frames)?;
-            tap.capture(samples, rate);
-            processor.process_stereo_interleaved(samples);
-            // Bound latency if the independent endpoint clocks drift.
-            let count = frames.min(capacity.saturating_sub(output.GetCurrentPadding()?));
+            // Drain independently of capture. Never discard an unwritten packet tail.
+            let free = capacity.saturating_sub(padding) as usize;
+            let idle = packet == 0 && last_packet.elapsed() >= Duration::from_millis(22);
+            let count = queue.render(&mut rendered[..free * 2], idle);
             if count > 0 {
-                let out = render.GetBuffer(count)?;
-                std::ptr::copy_nonoverlapping(
-                    samples.as_ptr(),
-                    out.cast::<f32>(),
-                    count as usize * 2,
-                );
-                render.ReleaseBuffer(count, 0)?;
+                let out = render.GetBuffer(count as u32)?;
+                std::ptr::copy_nonoverlapping(rendered.as_ptr(), out.cast::<f32>(), count * 2);
+                render.ReleaseBuffer(count as u32, 0)?;
+            }
+            if !can_capture {
+                thread::sleep(Duration::from_millis(2));
             }
         }
         input.Stop()?;

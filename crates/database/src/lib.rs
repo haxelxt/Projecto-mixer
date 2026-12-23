@@ -95,7 +95,17 @@ impl Database {
     }
 
     pub fn upsert_override(&self, ov: &UserOverride) -> Result<()> {
-        let conn = self.connection()?;
+        self.save_binding(ov, None)
+    }
+
+    /// Only explicit saves are history events. Band deltas are relative to flat EQ.
+    pub fn save_binding(
+        &self,
+        ov: &UserOverride,
+        context: Option<(&str, &str, &str)>,
+    ) -> Result<()> {
+        let mut connection = self.connection()?;
+        let conn = connection.transaction().map_err(database_error)?;
         let curve_json = ov
             .custom_curve
             .as_ref()
@@ -123,7 +133,10 @@ impl Database {
             ],
         )
         .map_err(database_error)?;
-        Ok(())
+        if let (Some((artist, title, genre)), Some(curve)) = (context, &ov.custom_curve) {
+            Self::insert_preference(&conn, artist, title, genre, &curve.bands_db)?;
+        }
+        conn.commit().map_err(database_error)
     }
 
     pub fn list_overrides(&self) -> Result<Vec<UserOverride>> {
@@ -240,6 +253,16 @@ impl Database {
         band_deltas: &[f32; EQ_BAND_COUNT],
     ) -> Result<()> {
         let conn = self.connection()?;
+        Self::insert_preference(&conn, artist, title, genre, band_deltas)
+    }
+
+    fn insert_preference(
+        conn: &Connection,
+        artist: &str,
+        title: &str,
+        genre: &str,
+        band_deltas: &[f32; EQ_BAND_COUNT],
+    ) -> Result<()> {
         let deltas_json = serde_json::to_string(band_deltas)
             .map_err(|e| AutoEqError::Serialization(e.to_string()))?;
         conn.execute(
@@ -361,6 +384,18 @@ mod tests {
         assert!(age() > 30 * 86400);
         db.put_cached_metadata("song", &hint).expect("refresh");
         assert!((0..60).contains(&age()));
+    }
+
+    #[test]
+    fn bypass_is_runtime_only_even_for_legacy_overrides() -> serde_json::Result<()> {
+        let mut stored = serde_json::to_value(EqCurve {
+            bypass: true,
+            ..EqCurve::flat()
+        })?;
+        assert!(stored.get("bypass").is_none());
+        stored["bypass"] = serde_json::json!(true);
+        assert!(!serde_json::from_value::<EqCurve>(stored)?.bypass);
+        Ok(())
     }
 
     #[test]

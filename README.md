@@ -4,13 +4,17 @@ AutoEQ è un equalizzatore a 10 bande per Windows. Riconosce il brano in riprodu
 
 ## Avvio su Windows
 
+Estrai il pacchetto ZIP di AutoEQ per Windows x64 mantenendo la sottocartella `data`. Per compilare dal repository segui la sezione Sviluppo.
+
 Servono **due uscite audio distinte**. AutoEQ elabora tutto il suono della seconda uscita e lo riproduce su quella predefinita.
 
-1. Imposta le cuffie come uscita predefinita. In **Impostazioni → Sistema → Audio → Mixer volume**, assegna Spotify alla seconda uscita, ad esempio un monitor HDMI. Per evitare il doppio ascolto, silenzia il monitor dai suoi comandi lasciando attivo il volume di Windows.
-2. Apri `winbuild\AutoEQ.exe`. A ogni avvio, in **Audio Devices**, seleziona **Use as source** sulla seconda uscita.
+1. Imposta le cuffie come uscita predefinita. In **Impostazioni → Sistema → Audio → Mixer volume**, assegna Spotify alla seconda uscita, ad esempio un monitor HDMI o un cavo audio virtuale già installato. Per evitare il doppio ascolto, silenzia il monitor dai suoi comandi lasciando attivo il volume di Windows.
+2. Apri `AutoEQ.exe` e scegli la seconda uscita nella guida iniziale. Per riaprirla usa **Audio Devices → Setup guide**.
 3. Riproduci un brano a volume basso. In **Dashboard** verifica il titolo, la modalità **Auto** e lo stato **EQ ON**.
 
-Per tornare all’ascolto diretto, premi **Stop routing** e ripristina l’uscita di Spotify nel mixer di Windows.
+AutoEQ ricorda la sorgente e segue l’uscita predefinita di Windows. **Se scolleghi le cuffie, l’audio può passare agli altoparlanti.** Quando la sorgente manca o coincide con l’uscita predefinita, AutoEQ aspetta che siano di nuovo disponibili due uscite distinte.
+
+Per cancellare la sorgente salvata e tornare all’ascolto diretto, premi **Stop routing** e ripristina l’uscita di Spotify nel mixer di Windows.
 
 ## Catalogo offline
 
@@ -27,6 +31,8 @@ Installa [Rust stabile](https://rustup.rs/) e, su Windows, gli strumenti C++ di 
 | Avvio | `cargo run --locked -p autoeq` |
 | Simulazione senza modificare l’audio di sistema | `cargo run --locked -p autoeq -- --simulate` |
 | Test | `cargo test --locked --workspace` |
+
+Per creare il pacchetto su Windows x64 con Node.js e Git LFS, esegui `node scripts/package-windows.mjs`. Trovi l’eseguibile, lo ZIP con il catalogo e i checksum in `winbuild/`. Il [workflow Windows](.github/workflows/windows.yml) prepara gli artefatti a ogni build e pubblica su [GitHub Releases](https://github.com/haxelxt/Projecto-mixer/releases) solo al push di un tag di versione corrispondente a Cargo.toml.
 
 [Architettura](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 

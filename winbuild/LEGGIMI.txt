@@ -1,6 +1,6 @@
-﻿AutoEQ 0.2.0 per Windows x64
+﻿AutoEQ 0.2.1 per Windows x64
 
-Copia l'intera cartella winbuild sul PC di destinazione e apri AutoEQ.exe.
+Estrai l’intero archivio ZIP in una cartella e apri AutoEQ.exe.
 Mantieni data\catalog.sqlite accanto all'eseguibile, dentro la sottocartella data.
 
 Primo ascolto con Spotify Desktop
@@ -8,10 +8,14 @@ Primo ascolto con Spotify Desktop
 1. Imposta come uscita predefinita di Windows le cuffie o gli altoparlanti
    su cui vuoi ascoltare il risultato. Inizia a volume basso.
 2. Nel mixer volume di Windows assegna Spotify a una seconda uscita audio
-   distinta, per esempio HDMI. Per evitare il doppio ascolto, silenzia
-   fisicamente il monitor lasciando attivo il volume di Windows.
-3. In AutoEQ apri Audio Devices e premi Use as source sulla seconda uscita.
-   Ripeti la selezione a ogni avvio.
+   distinta, per esempio HDMI o un cavo virtuale già installato. Per evitare
+   il doppio ascolto, silenzia il monitor dai suoi comandi e lascia attivo
+   il volume di Windows.
+3. Scegli la sorgente nella guida iniziale di AutoEQ. Puoi riaprire la
+   guida da Audio Devices > Setup guide.
+   AutoEQ ricorda la sorgente e segue l’uscita predefinita. Se le cuffie
+   si scollegano, il suono può passare agli altoparlanti. Stop routing
+   interrompe il collegamento e cancella la scelta salvata.
 4. In Settings > Metadata agent verifica che compaia
    "Offline catalog - 763128 indexed tracks".
 

@@ -8,12 +8,10 @@ use autoeq_core::{AudioBackend, OperatingMode, SpectrumSnapshot, SpectrumWindow}
 use autoeq_dsp::SpectralAnalyzer;
 use egui::{Color32, ColorImage, CornerRadius, RichText, Stroke, TextureHandle, TextureOptions};
 use state::{AppCommand, NavTab, UiEvent, UiState};
-use std::sync::{
-    Arc,
-    mpsc::{Receiver, Sender},
-};
+use std::sync::{Arc, mpsc::Receiver};
 use std::time::{Duration, Instant};
 use theme::*;
+use tokio::sync::mpsc::UnboundedSender as Sender;
 use views::*;
 use widgets::{draw_autoeq_logo, status_pill};
 
@@ -54,6 +52,20 @@ impl AutoEqApp {
         }
     }
 
+    pub fn toggle_eq(&mut self) {
+        let cfg = &mut self.state.config;
+        if cfg.mode == OperatingMode::Bypass {
+            cfg.mode = OperatingMode::Auto;
+            cfg.global_enabled = true;
+            let _ = self.cmd_tx.send(AppCommand::UpdateConfig(cfg.clone()));
+        } else {
+            cfg.global_enabled = !cfg.global_enabled;
+            let _ = self
+                .cmd_tx
+                .send(AppCommand::SetGlobalEnabled(cfg.global_enabled));
+        }
+    }
+
     fn drain_events(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.event_rx.try_recv() {
             match ev {
@@ -86,13 +98,21 @@ impl AutoEqApp {
                             Some(ctx.load_texture("album_cover", color_img, TextureOptions::LINEAR))
                         });
                     }
+                    self.state.apo_preview =
+                        autoeq_audio::apo_format::format_equalizer_apo_config(&applied_curve);
                     self.state.track = track;
                     self.state.classification = classification;
-                    if self.state.config.mode != OperatingMode::Manual {
+                    if self.state.config.mode != OperatingMode::Manual
+                        && self.state.active_slot == AbSlot::A
+                    {
                         self.state.curve_a = applied_curve;
+                    } else {
+                        self.state.active_curve_mut().bypass = applied_curve.bypass;
                     }
                 }
+                UiEvent::ManualCurve(curve) => *self.state.active_curve_mut() = curve,
                 UiEvent::BackendUpdated {
+                    preferred_device_id,
                     status,
                     devices,
                     apo_preview,
@@ -105,6 +125,7 @@ impl AutoEqApp {
                     if !self.state.config.first_run_completed && !status.is_simulated {
                         self.state.wizard_open = true;
                     }
+                    self.state.config.preferred_device_id = preferred_device_id;
                     self.state.backend_status = status;
                     self.state.devices = devices;
                     self.state.apo_preview = apo_preview;
@@ -269,10 +290,7 @@ impl eframe::App for AutoEqApp {
                                 BG_ELEVATED
                             });
                         if ui.add(btn).clicked() {
-                            self.state.config.global_enabled = !self.state.config.global_enabled;
-                            let _ = self.cmd_tx.send(AppCommand::SetGlobalEnabled(
-                                self.state.config.global_enabled,
-                            ));
+                            self.toggle_eq();
                         }
 
                         status_pill(ui, ACCENT_EMERALD, self.state.config.mode.label());

@@ -84,10 +84,7 @@ pub fn calculate(
             track.playback_status,
             PlaybackStatus::Closed | PlaybackStatus::Stopped
         )
-        || matches!(
-            class.origin,
-            Origin::UserTrackOverride | Origin::UserAlbumOverride | Origin::UserArtistOverride
-        )
+        || class.origin.is_override()
         || matches!(
             config.mode,
             autoeq_core::OperatingMode::Manual | autoeq_core::OperatingMode::Bypass

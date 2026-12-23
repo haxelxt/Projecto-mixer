@@ -3,3 +3,5 @@
 /data/catalog.sqlite*
 /winbuild/*.zip
 /winbuild/backup/
+/winbuild/AutoEQ.exe
+/winbuild/*.sha256

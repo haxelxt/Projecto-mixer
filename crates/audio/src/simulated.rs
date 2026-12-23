@@ -34,6 +34,7 @@ impl AudioBackend for SimulatedAudioBackend {
             eq_apo_writable: true,
             sample_rate_hz: Some(48_000),
             channels: Some(2),
+            active_output_id:Some("sim-headphones".into()),
             active_device_name: Some("Container Virtual Headphones (Simulated)".to_string()),
             config_path: Some(self.preview_file.display().to_string()),
             warning_message: Some(

@@ -63,6 +63,12 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn bypass_for(&self, status: crate::PlaybackStatus) -> bool {
+        !self.global_enabled
+            || self.mode == OperatingMode::Bypass
+            || (self.pause_neutral_eq && status != crate::PlaybackStatus::Playing)
+    }
+
     pub fn load_or_default(path: &Path) -> Self {
         if !path.exists() {
             return Self::default();

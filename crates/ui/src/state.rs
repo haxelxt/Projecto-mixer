@@ -59,11 +59,15 @@ pub enum AbSlot {
 pub enum AppCommand {
     TestMusicBrainz,
     UpdateCurve(EqCurve),
+    EditManual(EqCurve),
     SetMode(OperatingMode),
     SetGlobalEnabled(bool),
     SelectPreset(String),
     SaveUserPreset(Preset),
     SaveOverride {
+        artist: String,
+        title: String,
+        genre: String,
         scope: OverrideScope,
         match_key: String,
         display_label: String,
@@ -114,7 +118,9 @@ pub enum UiEvent {
         classification: ClassificationResult,
         applied_curve: EqCurve,
     },
+    ManualCurve(EqCurve),
     BackendUpdated {
+        preferred_device_id: String,
         status: BackendStatus,
         devices: Vec<AudioDeviceInfo>,
         apo_preview: String,

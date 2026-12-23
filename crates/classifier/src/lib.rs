@@ -8,7 +8,7 @@ use autoeq_presets::PresetLibrary;
 
 const MIN_CONFIDENCE_THRESHOLD: f32 = 0.45;
 
-/// 8-level priority music classification engine.
+/// Classify the recording first, then resolve genre and output preferences.
 pub struct ClassifierEngine {
     kb: LocalKnowledgeBase,
 }
@@ -41,14 +41,16 @@ impl ClassifierEngine {
         local_audio_hint: Option<&TrackMetadataHint>,
         presets: &PresetLibrary,
     ) -> ClassificationResult {
-        self.classify_inner(
+        let mut result = self.classify_inner(
             track,
             overrides,
             external_hint,
             local_audio_hint,
             presets,
             true,
-        )
+        );
+        apply_context_overrides(&mut result, track, overrides, presets, None, None);
+        result
     }
 
     /// The curve generator handles version annotations and remote tags
@@ -81,6 +83,7 @@ impl ClassifierEngine {
 
         if track.is_advertisement {
             return ClassificationResult {
+                custom_curve: None,
                 primary_genre: "Advertisement".to_string(),
                 secondary_genres: Vec::new(),
                 subgenre: None,
@@ -95,6 +98,7 @@ impl ClassifierEngine {
 
         if track.is_podcast {
             return ClassificationResult {
+                custom_curve: None,
                 primary_genre: "Spoken Word".to_string(),
                 secondary_genres: vec!["Podcast".to_string()],
                 subgenre: Some("Podcast".to_string()),
@@ -125,57 +129,20 @@ impl ClassifierEngine {
             OverrideScope::Track,
             &[&raw_track_key, &norm_track_key],
         ) {
-            let pid = ov.preset_id.clone().unwrap_or_else(|| "custom".to_string());
-            let pname = ov
-                .preset_id
-                .as_deref()
-                .map(|id| preset_display_name(presets, id))
-                .unwrap_or_else(|| format!("Custom ({})", ov.display_label));
-            return ClassificationResult {
-                primary_genre: "Personal".to_string(),
-                secondary_genres: Vec::new(),
-                subgenre: None,
-                confidence: 1.0,
-                origin: ClassificationOrigin::UserTrackOverride,
-                preset_id: pid,
-                preset_name: pname,
-                reason: format!(
-                    "Applied your personal track override for '{}'.",
-                    ov.display_label
-                ),
-                is_conservative_fallback: false,
-            };
+            return personal(ov, presets);
         }
 
         // 2. User Album Override
         if !album_key.is_empty()
             && let Some(ov) = find_override(overrides, OverrideScope::Album, &[&album_key])
         {
-            let pid = ov.preset_id.clone().unwrap_or_else(|| "custom".to_string());
-            let pname = ov
-                .preset_id
-                .as_deref()
-                .map(|id| preset_display_name(presets, id))
-                .unwrap_or_else(|| format!("Custom ({})", ov.display_label));
-            return ClassificationResult {
-                primary_genre: "Personal".to_string(),
-                secondary_genres: Vec::new(),
-                subgenre: None,
-                confidence: 1.0,
-                origin: ClassificationOrigin::UserAlbumOverride,
-                preset_id: pid,
-                preset_name: pname,
-                reason: format!(
-                    "Applied your personal album override for '{}'.",
-                    ov.display_label
-                ),
-                is_conservative_fallback: false,
-            };
+            return personal(ov, presets);
         }
 
         // 3. Specific Song Classification (or explicit Acoustic tag)
         if let Some(rule) = self.kb.match_specific_song(&track.artist, &track.title) {
             return ClassificationResult {
+                custom_curve: None,
                 primary_genre: rule.primary_genre.clone(),
                 secondary_genres: rule.secondary_genres.clone(),
                 subgenre: rule.subgenre.clone(),
@@ -189,6 +156,7 @@ impl ClassifierEngine {
         }
         if use_acoustic_preset && norm.is_acoustic {
             return ClassificationResult {
+                custom_curve: None,
                 primary_genre: "Acoustic".to_string(),
                 secondary_genres: if norm.is_live {
                     vec!["Live".to_string()]
@@ -214,26 +182,7 @@ impl ClassifierEngine {
             OverrideScope::Artist,
             &[&raw_artist_key, &norm_artist_key],
         ) {
-            let pid = ov.preset_id.clone().unwrap_or_else(|| "custom".to_string());
-            let pname = ov
-                .preset_id
-                .as_deref()
-                .map(|id| preset_display_name(presets, id))
-                .unwrap_or_else(|| format!("Custom ({})", ov.display_label));
-            return ClassificationResult {
-                primary_genre: "Personal".to_string(),
-                secondary_genres: Vec::new(),
-                subgenre: None,
-                confidence: 1.0,
-                origin: ClassificationOrigin::UserArtistOverride,
-                preset_id: pid,
-                preset_name: pname,
-                reason: format!(
-                    "Applied your personal artist override for '{}'.",
-                    ov.display_label
-                ),
-                is_conservative_fallback: false,
-            };
+            return personal(ov, presets);
         }
 
         // 5 & 6. Subgenre / Genre from external metadata hint or local artist knowledge base
@@ -244,6 +193,7 @@ impl ClassifierEngine {
                 && let Some(p) = presets.find_best_for_genre(sub)
             {
                 return ClassificationResult {
+                    custom_curve: None,
                     primary_genre: hint.primary_genre.clone().unwrap_or_else(|| sub.clone()),
                     secondary_genres: hint.secondary_genres.clone(),
                     subgenre: Some(sub.clone()),
@@ -263,6 +213,7 @@ impl ClassifierEngine {
             {
                 if let Some(p) = presets.find_best_for_genre(candidate) {
                     return ClassificationResult {
+                        custom_curve: None,
                         primary_genre: hint
                             .primary_genre
                             .clone()
@@ -290,6 +241,7 @@ impl ClassifierEngine {
                 ClassificationOrigin::GenreRule
             };
             return ClassificationResult {
+                custom_curve: None,
                 primary_genre: artist_rule.primary_genre.clone(),
                 secondary_genres: artist_rule.secondary_genres.clone(),
                 subgenre: artist_rule.subgenre.clone(),
@@ -316,6 +268,7 @@ impl ClassifierEngine {
             && let Some(p) = presets.find_best_for_genre(genre)
         {
             return ClassificationResult {
+                custom_curve: None,
                 primary_genre: genre.clone(),
                 secondary_genres: audio_hint.secondary_genres.clone(),
                 subgenre: audio_hint.subgenre.clone(),
@@ -333,6 +286,7 @@ impl ClassifierEngine {
 
         // 8. Neutral Conservative Fallback
         ClassificationResult {
+            custom_curve: None,
             primary_genre: "Unclassified".to_string(),
             secondary_genres: Vec::new(),
             subgenre: None,
@@ -355,14 +309,86 @@ impl Default for ClassifierEngine {
     }
 }
 
+/// Run after metadata enrichment so the genre matches the one shown in the UI.
+/// New device bindings use endpoint IDs. Older bindings stored the route label.
+pub fn apply_context_overrides(
+    class: &mut ClassificationResult,
+    track: &TrackInfo,
+    overrides: &[UserOverride],
+    presets: &PresetLibrary,
+    output_id: Option<&str>,
+    route: Option<&str>,
+) {
+    if class.origin.is_override()
+        || !track.has_usable_metadata()
+        || track.is_podcast
+        || matches!(
+            track.playback_status,
+            PlaybackStatus::Closed | PlaybackStatus::Stopped
+        )
+    {
+        return;
+    }
+    let genre = class.primary_genre.trim().to_lowercase();
+    let matched = (!class.is_conservative_fallback)
+        .then(|| find_override(overrides, OverrideScope::Genre, &[&genre]))
+        .flatten()
+        .or_else(|| {
+            output_id.and_then(|id| {
+                find_override(overrides, OverrideScope::Device, &[&id.to_lowercase()])
+            })
+        })
+        .or_else(|| {
+            route.and_then(|name| {
+                find_override(overrides, OverrideScope::Device, &[&name.to_lowercase()])
+            })
+        });
+    if let Some(ov) = matched {
+        let mut result = personal(ov, presets);
+        result.primary_genre.clone_from(&class.primary_genre);
+        *class = result;
+    }
+}
+
+fn personal(ov: &UserOverride, presets: &PresetLibrary) -> ClassificationResult {
+    let origin = match ov.scope {
+        OverrideScope::Track => ClassificationOrigin::UserTrackOverride,
+        OverrideScope::Album => ClassificationOrigin::UserAlbumOverride,
+        OverrideScope::Artist => ClassificationOrigin::UserArtistOverride,
+        OverrideScope::Genre => ClassificationOrigin::UserGenreOverride,
+        OverrideScope::Device => ClassificationOrigin::UserDeviceOverride,
+    };
+    ClassificationResult {
+        custom_curve: ov.custom_curve.clone(),
+        primary_genre: "Personal".into(),
+        confidence: 1.0,
+        origin,
+        preset_id: ov.preset_id.clone().unwrap_or_else(|| "custom".into()),
+        preset_name: ov
+            .preset_id
+            .as_deref()
+            .map(|id| preset_display_name(presets, id))
+            .unwrap_or_else(|| format!("Custom ({})", ov.display_label)),
+        reason: format!(
+            "Applied your personal {} override for '{}'.",
+            ov.scope.label().to_lowercase(),
+            ov.display_label
+        ),
+        is_conservative_fallback: false,
+        ..Default::default()
+    }
+}
+
 fn find_override<'a>(
     overrides: &'a [UserOverride],
     scope: OverrideScope,
     keys: &[&str],
 ) -> Option<&'a UserOverride> {
-    overrides
-        .iter()
-        .find(|ov| ov.scope == scope && keys.iter().any(|k| !k.is_empty() && ov.match_key == *k))
+    keys.iter().filter(|k| !k.is_empty()).find_map(|k| {
+        overrides
+            .iter()
+            .find(|ov| ov.scope == scope && ov.match_key == *k)
+    })
 }
 
 fn preset_display_name(presets: &PresetLibrary, id: &str) -> String {

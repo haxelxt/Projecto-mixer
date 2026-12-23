@@ -1,4 +1,6 @@
 pub mod apo_format;
+#[cfg(any(windows, test))]
+mod clock_buffer;
 #[cfg(target_os = "windows")]
 pub mod eq_apo;
 pub mod local_file_dsp;

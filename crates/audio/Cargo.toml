@@ -14,6 +14,7 @@ hound.workspace = true
 tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+tokio.workspace = true
 windows.workspace = true
 winreg.workspace = true
 

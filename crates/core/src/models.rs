@@ -21,6 +21,8 @@ pub struct EqCurve {
     pub intensity: f32,
     pub auto_headroom: bool,
     pub clipping_protection: bool,
+    /// Runtime decision. Ignore legacy persisted bypass values as well.
+    #[serde(skip)]
     pub bypass: bool,
 }
 
@@ -156,7 +158,7 @@ impl TrackInfo {
     }
 }
 
-/// Ordered 8-level classification priority defined by AutoEQ specification.
+/// Origin of the selected curve. Numeric IDs are stable, not priority ranks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ClassificationOrigin {
     /// 1. Custom preset saved by user for this exact track
@@ -176,9 +178,22 @@ pub enum ClassificationOrigin {
     /// 8. Neutral fallback
     NeutralFallback = 8,
     MetadataEq = 9,
+    UserGenreOverride = 10,
+    UserDeviceOverride = 11,
 }
 
 impl ClassificationOrigin {
+    pub fn is_override(self) -> bool {
+        matches!(
+            self,
+            Self::UserTrackOverride
+                | Self::UserAlbumOverride
+                | Self::UserArtistOverride
+                | Self::UserGenreOverride
+                | Self::UserDeviceOverride
+        )
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::UserTrackOverride => "Personal Track Override",
@@ -190,12 +205,17 @@ impl ClassificationOrigin {
             Self::LocalAudioAnalysis => "Local Audio Analysis",
             Self::NeutralFallback => "Neutral Fallback",
             Self::MetadataEq => "Metadata EQ",
+            Self::UserGenreOverride => "Personal Genre Override",
+            Self::UserDeviceOverride => "Personal Output Override",
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClassificationResult {
+    /// Snapshot of the matched override. Several bindings can share a preset ID.
+    #[serde(default)]
+    pub custom_curve: Option<EqCurve>,
     pub primary_genre: String,
     pub secondary_genres: Vec<String>,
     pub subgenre: Option<String>,
@@ -211,6 +231,7 @@ pub struct ClassificationResult {
 impl Default for ClassificationResult {
     fn default() -> Self {
         Self {
+            custom_curve: None,
             primary_genre: "Neutral".to_string(),
             secondary_genres: Vec::new(),
             subgenre: None,
@@ -276,6 +297,8 @@ pub struct BackendStatus {
     pub eq_apo_writable: bool,
     pub sample_rate_hz: Option<u32>,
     pub channels: Option<u16>,
+    #[serde(default)]
+    pub active_output_id: Option<String>,
     pub active_device_name: Option<String>,
     pub config_path: Option<String>,
     pub warning_message: Option<String>,
@@ -294,6 +317,7 @@ impl Default for BackendStatus {
             eq_apo_writable: false,
             sample_rate_hz: None,
             channels: None,
+            active_output_id: None,
             active_device_name: None,
             config_path: None,
             warning_message: None,

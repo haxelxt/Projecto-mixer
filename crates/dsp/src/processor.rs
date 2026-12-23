@@ -129,7 +129,7 @@ impl TenBandEqProcessor {
                 (l, r)
             };
 
-            if self.clipping_protection {
+            if self.clipping_protection && !self.bypass {
                 if out_l.abs() > 0.999 {
                     out_l = soft_limit(out_l);
                 }

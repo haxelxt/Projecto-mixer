@@ -1,61 +1,54 @@
-# AutoEQ — Software Architecture
+# Architettura di AutoEQ
 
-## 1. Overview
-AutoEQ is a native Windows desktop application written in Rust (Edition 2024) that automatically detects music playing in Spotify Desktop and applies an appropriate, smooth, clipping-safe 10-band equalization curve.
+AutoEQ è un’applicazione desktop Windows in Rust. La sessione multimediale di Spotify fornisce i metadati. Il segnale audio arriva separatamente dal mix di una seconda uscita Windows.
 
-The architecture strictly separates:
-- **UI Presentation (`autoeq-ui`)**: `egui`/`eframe` dark-themed studio UI running on the main thread at up to 60 FPS (with reduced repainting when idle/minimized).
-- **Application Orchestration (`autoeq`)**: Connects background async services (GSMTC media monitor, metadata resolution, audio backend writer, system tray) to the UI via bounded/non-blocking message channels.
-- **Core Domain & Traits (`autoeq-core`)**: Shared data models, 10-band EQ geometry (`31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 Hz`), operating modes (`Manual`, `Auto`, `Adaptive`, `Personal`, `Bypass`), and traits (`AudioBackend`, `MediaSource`, `MetadataProvider`).
-- **DSP Engine (`autoeq-dsp`)**: Pure Rust biquad peaking filters, exact magnitude frequency response calculation, headroom/clipping compensation, A/B & smooth preset interpolation, and FFT spectrum analysis scaffold (`rustfft`).
-- **Preset Library (`autoeq-presets`)**: 38+ built-in conservative presets stored in TOML (`assets/presets/`), plus JSON/TOML import/export.
-- **Metadata & Classification (`autoeq-metadata`, `autoeq-classifier`)**: 8-level priority resolver with confidence scoring, track normalization (remasters, live, acoustic, collaborations), curated local rules, and optional rate-limited MusicBrainz/Last.fm lookup.
-- **Persistence (`autoeq-database`)**: Local SQLite (`rusqlite`, bundled) storing user overrides (track/album/artist/genre/device), metadata cache, and local preference history with full export/delete controls.
-- **Spotify Detection (`autoeq-spotify`)**: Windows Global System Media Transport Controls (GSMTC) via `windows-rs` (`Windows::Media::Control`), event-driven with low-frequency fallback polling.
-- **Audio Backend (`autoeq-audio`)**: `AudioBackend` trait with:
-  - Phase 1: `EqualizerApoBackend` (registry + file detection, non-destructive `config.txt` backup, dedicated `Include: autoeq.txt`, atomic file writes, WASAPI endpoint enumeration via `IMMDeviceEnumerator`).
-  - Phase 2 (Milestone 5): Independent Rust WASAPI + Virtual Audio Device DSP engine (lock-free ring buffers, 32-bit float stereo biquad cascade, zero allocations on the real-time audio thread).
-- **Windows Integration (`autoeq-platform-windows`)**: Single-instance named mutex, AppData path resolution, autostart registry toggle (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), and system tray integration.
-
-## 2. Crate Dependency Graph
+## Percorso audio
 
 ```text
-                ┌─────────────────────┐
-                │     autoeq (app)    │
-                └──────────┬──────────┘
-       ┌─────────┬─────────┼─────────┬──────────┐
-       ▼         ▼         ▼         ▼          ▼
-  autoeq-ui  autoeq-   autoeq-   autoeq-    autoeq-
-             spotify   audio     database   platform-windows
-       │         │         │         │
-       └────┬────┴────┬────┴────┬────┘
-            ▼         ▼         ▼
-       autoeq-dsp  autoeq-   autoeq-
-                   presets   classifier
-                      │         │
-                      └────┬────┘
-                           ▼
-                    autoeq-metadata
-                           │
-                           ▼
-                      autoeq-core
+Spotify Desktop e altre app assegnate alla sorgente
+    ↓
+Uscita secondaria fisica o virtuale
+    ↓ WASAPI loopback
+Campioni stereo float → analisi prima dell’EQ
+    ↓
+DSP a dieci bande → coda stereo con compensazione della deriva
+    ↓ WASAPI render
+Uscita di ascolto predefinita
 ```
 
-## 3. Threading & Concurrency Model
-- **Main Thread (UI + Win32 Tray)**: Runs `eframe::run_native`. Never performs disk I/O, network requests, SQLite queries, or COM waits inside `App::update`. Receives `UiEvent` snapshots from the runtime and dispatches `AppCommand` messages over `std::sync::mpsc`.
-- **Tokio Async Runtime (Background Worker)**:
-  - Subscribes to Windows GSMTC events (`SessionsChanged`, `CurrentSessionChanged`, `MediaPropertiesChanged`, `PlaybackInfoChanged`, `TimelinePropertiesChanged`) and uses a conservative fallback timer (2s) only for timeline progression/recovery.
-  - Resolves track classifications against SQLite cache -> curated rules -> optional external providers (strictly rate-limited: MusicBrainz <= 1 req/s with mandatory `User-Agent`, Last.fm <= 2 req/s).
-  - Writes EQ changes to the active `AudioBackend` with debouncing and smooth transition interpolation.
-- **Future Real-Time Audio Thread (Milestone 5)**: Dedicated MMCSS-prioritized OS thread (`Pro Audio`) using lock-free SPSC ring buffers (`rtrb` / `ringbuf`). Strictly forbids heap allocations, locks, network, filesystem, DB access, or synchronous logging.
+[NativeBackend](crates/audio/src/native.rs) possiede un thread dedicato alla cattura e alla riproduzione. Gli oggetti COM vivono su quel thread. I client WASAPI lavorano in modalità condivisa, con conversione del formato abilitata e frequenza nominale della sorgente compresa fra 32 e 192 kHz. Gli identificativi dei due endpoint devono essere diversi. Il controllo viene ripetuto prima di aprire gli stream.
 
-## 4. Technical Risks & Mitigations
+La cattura comprende tutte le applicazioni assegnate alla sorgente. Con un monitor HDMI occorre silenziare gli altoparlanti del monitor dai suoi comandi. Si può usare anche un dispositivo di riproduzione virtuale già installato. AutoEQ non installa driver e non modifica il mixer di Windows.
 
-| Risk | Impact | Mitigation |
-| :--- | :--- | :--- |
-| **Equalizer APO `C:\Program Files\EqualizerAPO\config` write permissions** | Standard non-admin processes may receive `Access Denied` when modifying `config.txt` or `autoeq.txt` under Program Files. | Detect permissions explicitly before writing; never run permanently as Admin; guide user via First-Run Wizard & Diagnostics (granting write ACL on the config folder or placing `autoeq.txt` in a user-writable `%AppData%` path included once). |
-| **Equalizer APO affects system-wide output on the selected endpoint** | All apps on that audio device receive the EQ, not only Spotify. | Surface a clear banner/warning in Audio Devices & Wizard; pause/restore neutral curve automatically when Spotify pauses or closes. |
-| **Spotify Web API restrictions (Nov 2024+)** | `GET /v1/audio-features` and `/v1/audio-analysis` return `403 Forbidden` for new/dev-mode Spotify apps. | Zero dependency on Spotify Web API for core functionality. Local GSMTC + curated DB + MusicBrainz/Last.fm + future local FFT analysis cover classification without restricted endpoints. |
-| **GSMTC metadata quirks (ads, podcasts, Spotify Connect, remasters)** | Misclassification or stale curves during ads/podcasts or remote playback. | Normalize titles (`- Remastered`, `(Live)`, `feat.`), detect non-music/advertisement states (empty artist/short duration/podcast heuristics), and apply neutral/voice-safe fallback. |
-| **EQ clipping & loudness bias** | Boosting bands without headroom causes digital clipping and false "sounds better because louder" bias. | Compute true cascade peak gain across 20 Hz–20 kHz, apply automatic preamp headroom compensation, and limit default preset excursions to ±3 dB. |
-| **WASAPI loopback vs per-app processing (Milestone 5)** | WASAPI loopback captures mixed output; it cannot intercept and replace Spotify's audio stream alone. | Milestone 5 routes Spotify to a virtual audio device (or Windows per-app audio endpoint routing) -> WASAPI Capture -> Lock-free Rust Biquad DSP -> WASAPI Render to physical hardware. |
+Il [processore](crates/dsp/src/processor.rs) applica preamplificazione, dieci filtri biquad stereo e una protezione dai picchi configurabile. Il bypass esclude filtri, guadagno e protezione dai picchi, mantenendo il collegamento audio. Le transizioni adattive usano una dissolvenza di 100 ms.
+
+La [coda stereo](crates/audio/src/clock_buffer.rs) è preallocata e conserva i frame finché il renderer ha spazio. Il livello obiettivo di circa 30 ms comprende i frame già consegnati a WASAPI e ancora in attesa di riproduzione. Un ricampionatore a sinc finestrata corregge lentamente la velocità entro ±0,25%. La coda viene svuotata anche quando smettono di arrivare pacchetti. Una sospensione prolungata può comunque superare la capacità dei buffer di Windows.
+
+Il modulo Equalizer APO rimane disponibile per compatibilità e per l’anteprima testuale. Il percorso di ascolto nativo usa WASAPI e il DSP interno.
+
+## Controlli e riproduzione
+
+- [main.rs](crates/app/src/main.rs) carica configurazione, preset e database, sceglie i backend e avvia egui, l’icona di sistema e Tokio.
+- [worker.rs](crates/app/src/worker.rs) attende i comandi UI, gli aggiornamenti di Spotify, la scansione degli endpoint e il timer da 250 ms con `tokio::select!`. Il recupero dei metadati resta in corso mentre si elaborano i comandi. Un timeout di un secondo integra le notifiche GSMTC.
+- [commands.rs](crates/app/src/worker/commands.rs) gestisce modifiche, configurazione, libreria e operazioni sui file. Le elaborazioni WAV avvengono fuori dal ciclo dei comandi. Le scritture delle impostazioni vengono raggruppate e completate alla chiusura.
+- [routing.rs](crates/app/src/worker/routing.rs) conserva in `preferred_device_id` l’ID della sorgente scelta con successo. All’avvio e ogni due secondi controlla gli endpoint e lo stato del thread. Se la sorgente manca o diventa l’uscita predefinita, sospende il collegamento. Quando tornano disponibili due uscite distinte lo ripristina. **Stop routing** cancella la preferenza. Scollegando le cuffie l’ascolto può passare agli altoparlanti.
+- [playback.rs](crates/app/src/worker/playback.rs) seleziona la curva e pubblica lo stato. `AppConfig::bypass_for` tiene conto dell’interruttore globale, della modalità Bypass e della preferenza di neutralizzazione durante le pause.
+- [Le viste](crates/ui/src/views) separano dashboard ed equalizzatore, libreria, dispositivi e guida iniziale, impostazioni e diagnostica.
+
+## Classificazione e personalizzazione
+
+Il [classificatore](crates/classifier/src/lib.rs) gestisce prima sessioni chiuse, pubblicità e podcast. Per i brani verifica override di traccia e album, regole specifiche del brano e override dell’artista. A parità di ambito cerca prima la chiave esatta e poi la variante normalizzata. La chiave degli album è il titolo in minuscolo.
+
+Quando Metadata EQ è attivo, [il generatore](crates/classifier/src/metadata_eq.rs) combina contesto locale, generi della sessione, indicazioni di versione e tag dei provider. Un override di genere può sostituire la proposta automatica. Segue l’override dell’uscita di ascolto, identificata dall’ID dell’endpoint. Per compatibilità si cerca anche la vecchia etichetta del percorso audio. Gli override personali già scelti conservano la precedenza.
+
+Il risultato porta con sé la curva esatta salvata. Se la curva manca, si carica il preset indicato. L’ID del preset può essere comune a più associazioni. La modalità Manual mantiene la curva selezionata dall’utente.
+
+La modalità Live EQ può derivare una curva da 12 finestre audio quando i metadati sono insufficienti. Adaptive usa finestre da 8192 campioni e aggiorna gradualmente la correzione durante la riproduzione. Le modifiche esplicite e gli override personali sospendono l’adattamento. Lo spettro dell’interfaccia usa una finestra separata da 2048 campioni.
+
+## Stato locale e distribuzione
+
+[AppPaths](crates/platform_windows/src/lib.rs) risolve i percorsi per utente. Configurazione e preset sono in TOML. [SQLite](crates/database/src/lib.rs) gestisce override, cache dei metadati e cronologia. **Save & Bind Override** registra in un’unica transazione l’associazione e i guadagni rispetto alla curva piatta. La libreria mostra fino a 200 eventi recenti. L’esportazione JSON e la cancellazione usano le funzioni del database.
+
+Il catalogo opzionale `data/catalog.sqlite` è distinto dal database personale. L’agente può consultare il catalogo locale, la cache, MusicBrainz e Last.fm secondo le impostazioni. Con `--simulate` l’app usa una playlist e un backend di prova senza aprire dispositivi reali.
+
+Il [workflow Windows](.github/workflows/windows.yml) verifica formattazione, Clippy, test e build ottimizzata. Lo [script di packaging](scripts/package-windows.mjs) produce eseguibile, archivio portatile e hash SHA-256. La pubblicazione è riservata al push di un tag corrispondente alla versione del workspace.

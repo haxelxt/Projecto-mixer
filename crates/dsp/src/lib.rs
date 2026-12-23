@@ -59,6 +59,12 @@ mod tests {
         let (gains, preamp) = effective_gains_and_preamp(&curve);
         assert_eq!(gains, [0.0; 10]);
         assert_eq!(preamp, 0.0);
+        let mut processor = TenBandEqProcessor::new(48000.);
+        processor.update_curve(&curve);
+        let input = [1.0, -1.0, 0.25, -0.75];
+        let mut output = input;
+        processor.process_stereo_interleaved(&mut output);
+        assert_eq!(input, output);
     }
 
     #[test]

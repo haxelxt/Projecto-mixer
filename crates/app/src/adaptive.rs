@@ -23,12 +23,7 @@ pub fn eligible(
         && track.playback_status == PlaybackStatus::Playing
         && track.has_usable_metadata()
         && !track.is_podcast
-        && !matches!(
-            origin,
-            ClassificationOrigin::UserTrackOverride
-                | ClassificationOrigin::UserAlbumOverride
-                | ClassificationOrigin::UserArtistOverride
-        )
+        && !origin.is_override()
 }
 
 pub struct Session {
@@ -184,6 +179,8 @@ mod tests {
             ClassificationOrigin::UserTrackOverride,
             ClassificationOrigin::UserAlbumOverride,
             ClassificationOrigin::UserArtistOverride,
+            ClassificationOrigin::UserGenreOverride,
+            ClassificationOrigin::UserDeviceOverride,
         ] {
             assert!(!eligible(&cfg, &track, saved, false));
         }
