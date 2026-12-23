@@ -179,8 +179,25 @@ async fn controls_wake_worker_and_bypass_is_never_stored_in_a_binding() {
     wait_for(&out,|e|matches!(e,Event::TrackUpdated{track,applied_curve,..} if track.playback_status==PlaybackStatus::Paused && applied_curve.bypass)).await;
     ctrl.set_track_async(t.clone()).await;
     wait_for(&out, state(false)).await;
+    tx.send(UiCommand::SetMode(OperatingMode::Adaptive))
+        .unwrap();
+    wait_for(
+        &out,
+        |e| matches!(e, Event::TrackUpdated { applied_curve, .. } if applied_curve.adaptive_level),
+    )
+    .await;
+    tx.send(UiCommand::SetGlobalEnabled(false)).unwrap();
+    wait_for(&out, |e| matches!(e, Event::TrackUpdated { applied_curve, .. } if applied_curve.bypass && !applied_curve.adaptive_level)).await;
+    tx.send(UiCommand::SetGlobalEnabled(true)).unwrap();
+    wait_for(
+        &out,
+        |e| matches!(e, Event::TrackUpdated { applied_curve, .. } if applied_curve.adaptive_level),
+    )
+    .await;
     tx.send(UiCommand::SetMode(OperatingMode::Auto)).unwrap();
+    wait_for(&out, |e| matches!(e, Event::TrackUpdated { applied_curve, .. } if !applied_curve.adaptive_level && !applied_curve.bypass)).await;
     c.bypass = true;
+    c.adaptive_level = true;
     tx.send(UiCommand::SaveOverride {
         artist: t.artist,
         title: t.title,
@@ -201,6 +218,13 @@ async fn controls_wake_worker_and_bypass_is_never_stored_in_a_binding() {
             .bypass
     );
     let history = db.list_preference_events().unwrap();
+    assert!(
+        !db.list_overrides().unwrap()[0]
+            .custom_curve
+            .as_ref()
+            .unwrap()
+            .adaptive_level
+    );
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].band_deltas[0], 6.);
     assert_eq!(history[0].title, "The Unforgiven");

@@ -283,6 +283,7 @@ pub fn render_equalizer_section(
 
         ui.add_space(6.0);
         let mut preamp_changed = false;
+        let mut protection_changed = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Preamp:").size(12.0).color(TEXT_SECONDARY));
             if ui
@@ -295,26 +296,27 @@ pub fn render_equalizer_section(
             {
                 preamp_changed = true;
             }
-            if ui
+            protection_changed |= ui
                 .checkbox(&mut curve_copy.auto_headroom, "Auto Headroom")
-                .changed()
-            {
-                preamp_changed = true;
-            }
-            if ui
+                .on_hover_text("In Adaptive, match the input level and follow measured peaks.")
+                .changed();
+            protection_changed |= ui
                 .checkbox(&mut curve_copy.clipping_protection, "Clipping Protection")
-                .changed()
-            {
-                preamp_changed = true;
-            }
+                .on_hover_text("In Adaptive, limit peaks with the same gain on both channels.")
+                .changed();
         });
 
-        if graph_changed || sliders_changed || preamp_changed {
+        if protection_changed {
             state.config.auto_headroom = curve_copy.auto_headroom;
             state.config.clipping_protection = curve_copy.clipping_protection;
+        }
+        if graph_changed || sliders_changed || preamp_changed || (protection_changed && !adaptive) {
+            curve_copy.adaptive_level = false;
             *state.active_curve_mut() = curve_copy.clone();
             state.config.mode = OperatingMode::Manual;
             let _ = cmd_tx.send(AppCommand::EditManual(curve_copy));
+        } else if protection_changed {
+            let _ = cmd_tx.send(AppCommand::UpdateConfig(state.config.clone()));
         }
     });
 }
@@ -339,6 +341,11 @@ fn adaptive_monitor(ui: &mut Ui, state: &UiState) {
             return;
         };
         ui.label(view.status);
+        if let Some(db) = view.render_gain_db {
+            ui.small(format!("Live gain {db:+.1} dB")).on_hover_text(
+                "Preamp, level matching and limiter gain at the output. Excludes EQ bands.",
+            );
+        }
         ui.small(format!(
             "Strength {:.0}%   ·   Limit ±{:.1} dB",
             cfg.strength * 100.0,

@@ -34,6 +34,11 @@ pub trait AudioBackend: Send + Sync {
         Vec::new()
     }
 
+    /// Most recent gain applied by the render thread, including peak limiting.
+    fn take_render_gain_db(&self) -> Option<f32> {
+        None
+    }
+
     async fn transition_curve(&self, curve: &EqCurve) -> Result<()> {
         self.apply_curve(curve).await
     }

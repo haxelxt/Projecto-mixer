@@ -24,6 +24,9 @@ pub struct EqCurve {
     /// Runtime decision. Ignore legacy persisted bypass values as well.
     #[serde(skip)]
     pub bypass: bool,
+    /// Only live Adaptive sessions use signal-dependent gain. Never store it in a preset.
+    #[serde(skip)]
+    pub adaptive_level: bool,
 }
 
 impl Default for EqCurve {
@@ -35,6 +38,7 @@ impl Default for EqCurve {
             auto_headroom: true,
             clipping_protection: true,
             bypass: false,
+            adaptive_level: false,
         }
     }
 }

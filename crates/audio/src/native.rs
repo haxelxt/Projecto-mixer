@@ -5,6 +5,7 @@ use autoeq_core::{
     SpectrumWindow,
 };
 use autoeq_dsp::TenBandEqProcessor;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -16,6 +17,7 @@ use windows::{
 };
 
 struct Stream {
+    render_gain: Arc<AtomicU32>,
     windows: mpsc::Receiver<(u32, [f32; 2048])>,
     spectrum: Arc<Mutex<Option<SpectrumWindow>>>,
     adaptive: mpsc::Receiver<AdaptiveWindow>,
@@ -175,6 +177,13 @@ impl AudioBackend for NativeBackend {
             .unwrap_or_default()
     }
 
+    fn take_render_gain_db(&self) -> Option<f32> {
+        let state = self.0.try_lock().ok()?;
+        let gain = &state.stream.as_ref()?.render_gain;
+        let db = f32::from_bits(gain.swap(f32::NAN.to_bits(), Ordering::Relaxed));
+        db.is_finite().then_some(db)
+    }
+
     async fn inspect_status(&self) -> Result<BackendStatus> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if state
@@ -242,6 +251,8 @@ impl AudioBackend for NativeBackend {
             index: 0,
         };
         let (ready, init) = mpsc::channel();
+        let render_gain = Arc::new(AtomicU32::new(f32::NAN.to_bits()));
+        let meter = Arc::clone(&render_gain);
         let curve = state.curve.clone();
         let worker = thread::Builder::new()
             .name("AutoEQ WASAPI".into())
@@ -249,13 +260,14 @@ impl AudioBackend for NativeBackend {
                 // COM objects are created, used and released on this thread only.
                 unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
                     .map_err(|e| e.to_string())?;
-                let result =
-                    pump(&id, &destination, curve, rx, ready, tap).map_err(|e| e.to_string());
+                let result = pump(&id, &destination, curve, rx, ready, tap, &meter)
+                    .map_err(|e| e.to_string());
                 unsafe { CoUninitialize() };
                 result
             })
             .map_err(|e| AutoEqError::AudioBackend(e.to_string()))?;
         state.stream = Some(Stream {
+            render_gain,
             adaptive,
             changes,
             worker,
@@ -293,6 +305,7 @@ fn pump(
     changes: mpsc::Receiver<CurveChange>,
     ready: mpsc::Sender<u32>,
     mut tap: AnalysisTap,
+    meter: &AtomicU32,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     // SAFETY: both clients remain alive through all service calls. Shared streams use
     // stereo IEEE float, so each acquired frame contains exactly two f32 samples.
@@ -371,7 +384,6 @@ fn pump(
                     }
                     capture.ReleaseBuffer(frames)?;
                     tap.capture(samples, rate);
-                    processor.process_stereo_interleaved(samples);
                     queue.push(samples, padding as usize);
                     last_packet = Instant::now();
                 }
@@ -381,6 +393,10 @@ fn pump(
             let idle = packet == 0 && last_packet.elapsed() >= Duration::from_millis(22);
             let count = queue.render(&mut rendered[..free * 2], idle);
             if count > 0 {
+                // Limit the actual samples sent to WASAPI, including peaks
+                // created by the drift-correction resampler.
+                let metrics = processor.process_stereo_interleaved(&mut rendered[..count * 2]);
+                meter.store(metrics.applied_preamp_db.to_bits(), Ordering::Relaxed);
                 let out = render.GetBuffer(count as u32)?;
                 std::ptr::copy_nonoverlapping(rendered.as_ptr(), out.cast::<f32>(), count * 2);
                 render.ReleaseBuffer(count as u32, 0)?;

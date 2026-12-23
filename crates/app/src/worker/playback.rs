@@ -15,6 +15,7 @@ fn output_curve(mut curve: EqCurve, cfg: &AppConfig, status: PlaybackStatus) -> 
     curve.auto_headroom = cfg.auto_headroom;
     curve.clipping_protection = cfg.clipping_protection;
     curve.bypass = cfg.bypass_for(status);
+    curve.adaptive_level = false;
     curve.clamped()
 }
 
@@ -172,6 +173,7 @@ impl Worker {
 
     pub(super) async fn edit(&mut self, mut curve: EqCurve) {
         curve.bypass = false;
+        curve.adaptive_level = false;
         self.manual = curve.clamped();
         self.edited = true;
         if self.adaptive.take().is_some() {

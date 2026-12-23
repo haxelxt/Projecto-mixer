@@ -22,15 +22,23 @@ pub fn log_spaced_frequencies(min_hz: f32, max_hz: f32, count: usize) -> Vec<f32
         .collect()
 }
 
-/// Computes the effective per-band gains and safe preamp in dB.
-///
-/// When `auto_headroom` or `clipping_protection` is enabled, any positive cascade
-/// peak above 0 dB is compensated in the preamp so overall peaks stay <= 0 dBFS.
+/// Static estimate for plots and Equalizer APO, which has no live level controller.
 pub fn effective_gains_and_preamp(curve: &EqCurve) -> ([f32; EQ_BAND_COUNT], f32) {
     gains_at_rate(curve, 48_000.0)
 }
 
 pub(crate) fn gains_at_rate(curve: &EqCurve, sample_rate: f32) -> ([f32; EQ_BAND_COUNT], f32) {
+    let (scaled_gains, mut preamp) = scaled_curve(curve);
+    if !curve.bypass && (curve.auto_headroom || curve.clipping_protection) {
+        let peak_boost = compute_peak_gain_db(&scaled_gains, sample_rate);
+        if peak_boost > 0.0 || curve.clipping_protection {
+            preamp = preamp.min(-peak_boost);
+        }
+    }
+    (scaled_gains, preamp.clamp(-24.0, 12.0))
+}
+
+pub(crate) fn scaled_curve(curve: &EqCurve) -> ([f32; EQ_BAND_COUNT], f32) {
     if curve.bypass {
         return ([0.0; EQ_BAND_COUNT], 0.0);
     }
@@ -41,18 +49,7 @@ pub(crate) fn gains_at_rate(curve: &EqCurve, sample_rate: f32) -> ([f32; EQ_BAND
         *dst = (src * intensity).clamp(MIN_GAIN_DB, MAX_GAIN_DB);
     }
 
-    let mut preamp = curve.preamp_db * intensity;
-    if curve.auto_headroom || curve.clipping_protection {
-        let peak_boost = compute_peak_gain_db(&scaled_gains, sample_rate);
-        if peak_boost > 0.0 {
-            let required_headroom = -peak_boost;
-            preamp = preamp.min(required_headroom);
-        }
-        if curve.clipping_protection && preamp > 0.0 && peak_boost + preamp > 0.0 {
-            preamp = -peak_boost.max(0.0);
-        }
-    }
-
+    let preamp = curve.preamp_db * intensity;
     (scaled_gains, preamp.clamp(-24.0, 12.0))
 }
 
@@ -122,5 +119,6 @@ pub fn interpolate_curves(from: &EqCurve, to: &EqCurve, t: f32) -> EqCurve {
         auto_headroom: to.auto_headroom,
         clipping_protection: to.clipping_protection,
         bypass: to.bypass,
+        adaptive_level: to.adaptive_level,
     }
 }

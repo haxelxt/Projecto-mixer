@@ -53,6 +53,7 @@ mod tests {
             auto_headroom: true,
             clipping_protection: true,
             bypass: false,
+            adaptive_level: false,
         };
         let txt = format_equalizer_apo_config(&curve);
         assert!(txt.contains("Preamp: -"));

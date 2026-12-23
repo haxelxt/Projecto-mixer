@@ -122,6 +122,7 @@ impl Session {
             "Live"
         };
         AdaptiveView {
+            render_gain_db: None,
             applied: self.engine.compose(&self.base, cfg),
             base: self.base.clone(),
             status,
@@ -138,11 +139,17 @@ impl Session {
     ) {
         self.goal.intensity = cfg.intensity;
         self.from.intensity = cfg.intensity;
-        let view = self.update(
+        let mut view = self.update(
             backend.take_adaptive_windows(),
             &cfg.adaptive,
             Instant::now(),
         );
+        // Even a flat or unchanged base must switch the backend's gain policy.
+        view.applied.adaptive_level = true;
+        let measured = backend.take_render_gain_db();
+        if active.adaptive_level {
+            view.render_gain_db = measured;
+        }
         if *active != view.applied {
             if let Err(err) = backend.transition_curve(&view.applied).await {
                 tracing::warn!(%err, "Adaptive curve update failed");

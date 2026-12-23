@@ -230,6 +230,7 @@ mod tests {
             auto_headroom: true,
             clipping_protection: true,
             bypass: false,
+            adaptive_level: false,
         };
 
         let report = process_wav_with_curve(&in_wav, Some(&out_wav), &curve).unwrap();

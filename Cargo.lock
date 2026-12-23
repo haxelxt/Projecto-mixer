@@ -405,7 +405,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "autoeq"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "autoeq-audio",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-audio"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "autoeq-core",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-classifier"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "autoeq-core",
  "autoeq-metadata",
@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "serde",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-database"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "autoeq-core",
  "chrono",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-dsp"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "autoeq-core",
  "rustfft",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-metadata"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "autoeq-core",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-platform-windows"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "directories",
  "tracing",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-presets"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "autoeq-core",
  "serde",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-spotify"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "autoeq-core",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "autoeq-ui"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "autoeq-audio",
  "autoeq-classifier",

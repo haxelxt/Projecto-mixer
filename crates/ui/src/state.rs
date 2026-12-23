@@ -98,6 +98,7 @@ pub enum AppCommand {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdaptiveView {
+    pub render_gain_db: Option<f32>,
     pub base: EqCurve,
     pub applied: EqCurve,
     pub status: &'static str,

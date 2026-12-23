@@ -1,4 +1,4 @@
-Rickroll AutoEQ 0.2.2 per Windows x64
+Rickroll AutoEQ 0.2.3 per Windows x64
 
 Estrai l’intero archivio ZIP in una cartella e apri Rickroll-AutoEQ.exe.
 Mantieni data\catalog.sqlite accanto all'eseguibile, dentro la sottocartella data.

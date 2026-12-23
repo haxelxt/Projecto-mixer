@@ -11,7 +11,7 @@ Uscita secondaria fisica o virtuale
     ↓ WASAPI loopback
 Campioni stereo float → analisi prima dell’EQ
     ↓
-DSP a dieci bande → coda stereo con compensazione della deriva
+Coda stereo con compensazione della deriva → DSP a dieci bande → controllo del livello
     ↓ WASAPI render
 Uscita di ascolto predefinita
 ```
@@ -21,6 +21,10 @@ Uscita di ascolto predefinita
 La cattura comprende tutte le applicazioni assegnate alla sorgente. Con un monitor HDMI occorre silenziare gli altoparlanti del monitor dai suoi comandi. Si può usare anche un dispositivo di riproduzione virtuale già installato. AutoEQ non installa driver e non modifica il mixer di Windows.
 
 Il [processore](crates/dsp/src/processor.rs) applica preamplificazione, dieci filtri biquad stereo e una protezione dai picchi configurabile. Il bypass esclude filtri, guadagno e protezione dai picchi, mantenendo il collegamento audio. Le transizioni adattive usano una dissolvenza di 100 ms.
+
+Durante una sessione Adaptive attiva, [Auto Headroom](crates/dsp/src/level.rs) confronta l’energia stereo ponderata in ingresso e dopo i filtri, prima del limiter. Il riferimento include il preamp del preset. Ogni 10 ms il processore aggiorna la media esponenziale (circa 250 ms), limita il recupero a +4 dB e tiene conto del picco misurato. Il guadagno segue il valore obiettivo con una costante di tempo di 80 ms. La ponderazione è una stima del livello percepito e non fornisce una misura LUFS.
+
+In Adaptive, Clipping Protection controlla separatamente un limiter stereo sui picchi dei campioni con soglia 0,99, attacco immediato, mantenimento di 20 ms e rilascio di 100 ms. La dashboard legge il guadagno dell’ultimo campione elaborato. Il flag di sessione non viene salvato negli override. Le altre modalità e l’esportazione per Equalizer APO mantengono il calcolo statico del margine sulla curva.
 
 La [coda stereo](crates/audio/src/clock_buffer.rs) è preallocata e conserva i frame finché il renderer ha spazio. Il livello obiettivo di circa 30 ms comprende i frame già consegnati a WASAPI e ancora in attesa di riproduzione. Un ricampionatore a sinc finestrata corregge lentamente la velocità entro ±0,25%. La coda viene svuotata anche quando smettono di arrivare pacchetti. Una sospensione prolungata può comunque superare la capacità dei buffer di Windows.
 

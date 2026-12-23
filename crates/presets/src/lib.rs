@@ -46,6 +46,7 @@ impl Preset {
             auto_headroom: true,
             clipping_protection: true,
             bypass: false,
+            adaptive_level: false,
         }
         .clamped()
     }

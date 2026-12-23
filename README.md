@@ -16,6 +16,12 @@ Rickroll AutoEQ ricorda la sorgente e segue l’uscita predefinita di Windows. *
 
 Per cancellare la sorgente salvata e tornare all’ascolto diretto, premi **Stop routing** e ripristina l’uscita di Spotify nel mixer di Windows.
 
+## Volume in Adaptive
+
+Durante l’adattamento, **Auto Headroom** avvicina il volume percepito a quello in ingresso e regola il margine in base ai picchi del brano. **Clipping Protection** limita i picchi su entrambi i canali. Entrambe le opzioni sono attive per impostazione predefinita. Con registrazioni già vicine al livello massimo, la protezione può ancora ridurre il volume.
+
+**Live gain** indica il guadagno complessivo di preamp, compensazione e limiter. Il grafico mostra separatamente le correzioni delle bande. Per confrontare Adaptive con **EQ OFF**, ascolta lo stesso passaggio a volume di sistema invariato e attendi che Adaptive mostri **Live**. Un override personale sospende l’adattamento.
+
 ## Catalogo offline
 
 Se dopo il clone `winbuild/data/catalog.sqlite` è di pochi byte, installa Git LFS ed esegui `git lfs pull` dalla radice del progetto.

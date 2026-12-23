@@ -240,7 +240,17 @@ pub fn eq_curve_graph(
     p.text(
         Pos2::new(plot.right() - 4.0, plot.top() + 2.0),
         Align2::RIGHT_TOP,
-        format!("Headroom Preamp: {effective_preamp:+.2} dB"),
+        if curve.adaptive_level && !curve.bypass {
+            match (curve.auto_headroom, curve.clipping_protection) {
+                (true, true) => "Level matching + limiter",
+                (true, false) => "Level matching",
+                (false, true) => "Peak limiter",
+                (false, false) => "Level control off",
+            }
+            .to_owned()
+        } else {
+            format!("Headroom Preamp: {effective_preamp:+.2} dB")
+        },
         FontId::proportional(11.0),
         TEXT_SECONDARY,
     );

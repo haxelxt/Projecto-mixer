@@ -3,6 +3,7 @@ pub mod analyzer;
 pub mod biquad;
 pub mod curve;
 pub mod features;
+mod level;
 pub mod processor;
 
 pub use analyzer::SpectralAnalyzer;
@@ -28,6 +29,7 @@ mod tests {
             auto_headroom: true,
             clipping_protection: true,
             bypass: false,
+            adaptive_level: false,
         };
         let (_gains, preamp) = effective_gains_and_preamp(&curve);
         assert!(preamp <= -5.5, "Expected negative headroom, got {preamp}");
@@ -55,6 +57,7 @@ mod tests {
             auto_headroom: true,
             clipping_protection: true,
             bypass: true,
+            adaptive_level: false,
         };
         let (gains, preamp) = effective_gains_and_preamp(&curve);
         assert_eq!(gains, [0.0; 10]);
