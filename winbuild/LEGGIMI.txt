@@ -1,6 +1,6 @@
-﻿AutoEQ 0.2.1 per Windows x64
+Rickroll AutoEQ 0.2.2 per Windows x64
 
-Estrai l’intero archivio ZIP in una cartella e apri AutoEQ.exe.
+Estrai l’intero archivio ZIP in una cartella e apri Rickroll-AutoEQ.exe.
 Mantieni data\catalog.sqlite accanto all'eseguibile, dentro la sottocartella data.
 
 Primo ascolto con Spotify Desktop
@@ -11,9 +11,9 @@ Primo ascolto con Spotify Desktop
    distinta, per esempio HDMI o un cavo virtuale già installato. Per evitare
    il doppio ascolto, silenzia il monitor dai suoi comandi e lascia attivo
    il volume di Windows.
-3. Scegli la sorgente nella guida iniziale di AutoEQ. Puoi riaprire la
+3. Scegli la sorgente nella guida iniziale di Rickroll AutoEQ. Puoi riaprire la
    guida da Audio Devices > Setup guide.
-   AutoEQ ricorda la sorgente e segue l’uscita predefinita. Se le cuffie
+   Rickroll AutoEQ ricorda la sorgente e segue l’uscita predefinita. Se le cuffie
    si scollegano, il suono può passare agli altoparlanti. Stop routing
    interrompe il collegamento e cancella la scelta salvata.
 4. In Settings > Metadata agent verifica che compaia
@@ -32,5 +32,5 @@ Il catalogo data\catalog.sqlite deriva da "Almost a million Spotify tracks",
 Oleg Fostenko (2024), v1, Zenodo, https://doi.org/10.5281/zenodo.11453410
 Licenza Creative Commons Attribuzione 4.0 Internazionale (CC BY 4.0)
 https://creativecommons.org/licenses/by/4.0/
-AutoEQ seleziona e normalizza i campi del CSV e li indicizza in SQLite.
+Rickroll AutoEQ seleziona e normalizza i campi del CSV e li indicizza in SQLite.
 

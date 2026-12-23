@@ -21,14 +21,14 @@ if (statSync("winbuild/data/catalog.sqlite").size < 4096) {
 execFileSync("cargo", ["build", "--release", "--locked", "-p", "autoeq"], { stdio: "inherit" });
 await import("./windows-licenses.mjs");
 process.chdir("winbuild");
-copyFileSync(join(target_directory, "release", "autoeq.exe"), "AutoEQ.exe");
-const zip = "AutoEQ-v" + version + "-windows-x64.zip";
+copyFileSync(join(target_directory, "release", "autoeq.exe"), "Rickroll-AutoEQ.exe");
+const zip = "Rickroll-AutoEQ-v" + version + "-windows-x64.zip";
 const tar = join(process.env.SystemRoot, "System32", "tar.exe");
-const files = ["AutoEQ.exe", "LEGGIMI.txt", "LICENZE.txt", "data/catalog.sqlite"];
+const files = ["Rickroll-AutoEQ.exe", "LEGGIMI.txt", "LICENZE.txt", "data/catalog.sqlite"];
 execFileSync(tar, ["-a", "-cf", zip, ...files], { stdio: "inherit" });
 
 const hashes = [];
-for (const name of [zip, "AutoEQ.exe"]) {
+for (const name of [zip, "Rickroll-AutoEQ.exe"]) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(name)) hash.update(chunk);
   hashes.push(hash.digest("hex") + "  " + name);

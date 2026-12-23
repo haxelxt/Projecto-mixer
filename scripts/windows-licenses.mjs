@@ -71,8 +71,8 @@ for (const pkg of dependencies) {
 }
 
 const output = [
-  "AutoEQ · Projecto-mixer — codice originale", read("LICENSE"),
-  `Dipendenze Cargo di AutoEQ per ${target} (cargo tree --edges normal, Cargo.lock)\n` +
+  "Rickroll AutoEQ · Projecto-mixer — codice originale", read("LICENSE"),
+  `Dipendenze Cargo di Rickroll AutoEQ per ${target} (cargo tree --edges normal, Cargo.lock)\n` +
   "Le espressioni di licenza sono quelle dichiarate nei pacchetti. Le parentesi quadre\n" +
   "rimandano ai testi e ai crediti riportati di seguito. Per self_cell si usa Apache-2.0.\n" +
   "Per il catalogo musicale vedi LEGGIMI.txt.",

@@ -57,7 +57,7 @@ pub fn render_devices_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<App
         );
         if !state.backend_status.is_simulated {
             ui.label("Send Spotify to a spare output in Windows Volume Mixer. Mute its physical speakers.");
-            ui.small("AutoEQ follows the Windows default output. Unplugging headphones can switch playback to speakers.");
+            ui.small("Rickroll AutoEQ follows the Windows default output. Unplugging headphones can switch playback to speakers.");
             if let Some(route) = &state.backend_status.active_device_name {
                 ui.label(format!("Route: {route}"));
             }
@@ -112,7 +112,7 @@ pub fn render_wizard_modal(ctx: &egui::Context, state: &mut UiState, cmd_tx: &Se
     if !state.wizard_open {
         return;
     }
-    egui::Window::new("AutoEQ audio setup")
+    egui::Window::new("Rickroll AutoEQ audio setup")
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -128,7 +128,7 @@ pub fn render_wizard_modal(ctx: &egui::Context, state: &mut UiState, cmd_tx: &Se
             ui.heading("2. Send Spotify to a separate output");
             ui.label("Play a track. In the Windows volume mixer, set Spotify’s output to a spare HDMI monitor or an installed virtual audio cable.");
             ui.colored_label(ACCENT_AMBER,
-                "Mute the monitor with its physical controls and keep Windows volume on. AutoEQ processes every app on the selected source.");
+                "Mute the monitor with its physical controls and keep Windows volume on. Rickroll AutoEQ processes every app on the selected source.");
             #[cfg(windows)]
             open_mixer(ui, state);
             ui.add_space(10.);
@@ -148,7 +148,7 @@ pub fn render_wizard_modal(ctx: &egui::Context, state: &mut UiState, cmd_tx: &Se
             if status.active {
                 ui.colored_label(ACCENT_EMERALD_BRIGHT,
                     status.active_device_name.as_deref().unwrap_or("Connected"));
-                ui.label("Check the spectrum on Dashboard. AutoEQ remembers this source until you stop routing.");
+                ui.label("Check the spectrum on Dashboard. Rickroll AutoEQ remembers this source until you stop routing.");
             } else if let Some(err) = &status.last_error {
                 ui.colored_label(ACCENT_RED, err);
             }

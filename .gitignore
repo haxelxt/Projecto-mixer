@@ -5,3 +5,5 @@
 /winbuild/backup/
 /winbuild/AutoEQ.exe
 /winbuild/*.sha256
+/winbuild/Rickroll AutoEQ.exe
+/winbuild/Rickroll-AutoEQ.exe

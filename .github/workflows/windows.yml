@@ -43,12 +43,12 @@ jobs:
           }
       - uses: actions/upload-artifact@v6
         with:
-          name: AutoEQ-windows-x64
+          name: Rickroll-AutoEQ-windows-x64
           if-no-files-found: error
           path: |
-            winbuild/AutoEQ.exe
-            winbuild/AutoEQ-*-windows-x64.zip
-            winbuild/AutoEQ-*-windows-x64.zip.sha256
+            winbuild/Rickroll-AutoEQ.exe
+            winbuild/Rickroll-AutoEQ-*-windows-x64.zip
+            winbuild/Rickroll-AutoEQ-*-windows-x64.zip.sha256
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: AutoEQ-windows-x64
+          name: Rickroll-AutoEQ-windows-x64
       - name: Publish tagged Windows build
         env:
           GH_TOKEN: ${{ github.token }}

@@ -197,7 +197,7 @@ fn main() -> eframe::Result<()> {
         spectrum: SpectrumSnapshot::default(),
         logs: VecDeque::from([
             format!(
-                "AutoEQ initialized (config: {})",
+                "Rickroll AutoEQ initialized (config: {})",
                 paths.config_file.display()
             ),
             format!(
@@ -232,7 +232,7 @@ fn main() -> eframe::Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size([1160.0, 760.0])
         .with_min_inner_size([920.0, 620.0])
-        .with_title("AutoEQ — Intelligent Adaptive Equalizer");
+        .with_title("Rickroll AutoEQ");
     #[cfg(windows)]
     let viewport = match window_icon() {
         Ok(icon) => viewport.with_icon(icon),
@@ -250,7 +250,7 @@ fn main() -> eframe::Result<()> {
     let tray_wrapper = TrayUiBridge { inner: app, tray };
 
     let res = eframe::run_native(
-        "AutoEQ",
+        "Rickroll AutoEQ",
         native_options,
         Box::new(move |_cc| Ok(Box::new(tray_wrapper))),
     );

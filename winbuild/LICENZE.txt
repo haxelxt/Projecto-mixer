@@ -1,4 +1,4 @@
-AutoEQ · Projecto-mixer — codice originale
+Rickroll AutoEQ · Projecto-mixer — codice originale
 
 MIT License
 
@@ -22,7 +22,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Dipendenze Cargo di AutoEQ per x86_64-pc-windows-msvc (cargo tree --edges normal, Cargo.lock)
+Dipendenze Cargo di Rickroll AutoEQ per x86_64-pc-windows-msvc (cargo tree --edges normal, Cargo.lock)
 Le espressioni di licenza sono quelle dichiarate nei pacchetti. Le parentesi quadre
 rimandano ai testi e ai crediti riportati di seguito. Per self_cell si usa Apache-2.0.
 Per il catalogo musicale vedi LEGGIMI.txt.

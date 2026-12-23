@@ -237,7 +237,7 @@ impl eframe::App for AutoEqApp {
                 ui.horizontal(|ui| {
                     draw_autoeq_logo(ui, 26.0);
                     ui.label(
-                        RichText::new("AutoEQ")
+                        RichText::new("Rickroll AutoEQ")
                             .size(17.0)
                             .strong()
                             .color(TEXT_PRIMARY),

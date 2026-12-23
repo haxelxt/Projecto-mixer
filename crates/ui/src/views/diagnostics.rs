@@ -12,7 +12,7 @@ pub fn render_diagnostics_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender
             );
             ui.label(
                 RichText::new(
-                    "Test AutoEQ's real 10-band IIR cascade, headroom compensation, and FFT spectrum analyzer on local .wav files or generated signals (ideal inside Docker).",
+                    "Test Rickroll AutoEQ's real 10-band IIR cascade, headroom compensation, and FFT spectrum analyzer on local .wav files or generated signals (ideal inside Docker).",
                 )
                 .size(12.0)
                 .color(TEXT_SECONDARY),

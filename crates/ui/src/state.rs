@@ -21,12 +21,9 @@ pub enum NavTab {
 }
 
 impl NavTab {
-    pub const ALL: [Self; 9] = [
+    pub const SIDEBAR: [Self; 6] = [
         Self::Dashboard,
         Self::Equalizer,
-        Self::Presets,
-        Self::Artists,
-        Self::Library,
         Self::Devices,
         Self::Settings,
         Self::Diagnostics,

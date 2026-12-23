@@ -24,7 +24,7 @@ impl SingleInstanceGuard {
                 .map_err(|e| format!("CreateMutexW failed: {e}"))?;
             if GetLastError() == ERROR_ALREADY_EXISTS {
                 let _ = CloseHandle(handle);
-                return Err("AutoEQ is already running.".to_string());
+                return Err("Rickroll AutoEQ is already running.".to_string());
             }
             Ok(Self { handle })
         }
@@ -77,9 +77,9 @@ pub struct TrayController {
 impl TrayController {
     pub fn create() -> Option<Self> {
         let menu = Menu::new();
-        let show_item = MenuItem::new("Show AutoEQ", true, None);
+        let show_item = MenuItem::new("Show Rickroll AutoEQ", true, None);
         let bypass_item = MenuItem::new("Toggle Bypass", true, None);
-        let quit_item = MenuItem::new("Quit AutoEQ", true, None);
+        let quit_item = MenuItem::new("Quit Rickroll AutoEQ", true, None);
 
         let show_id = show_item.id().clone();
         let bypass_id = bypass_item.id().clone();
@@ -94,7 +94,7 @@ impl TrayController {
             .or_else(build_emerald_icon)?;
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("AutoEQ — Smart Spotify Equalizer")
+            .with_tooltip("Rickroll AutoEQ")
             .with_icon(icon)
             .build()
             .ok()?;

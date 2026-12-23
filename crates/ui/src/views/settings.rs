@@ -161,7 +161,7 @@ pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<Ap
         changed |= ui
             .checkbox(
                 &mut state.config.autostart_windows,
-                "Launch AutoEQ automatically at Windows sign-in",
+                "Launch Rickroll AutoEQ automatically at Windows sign-in",
             )
             .changed();
         changed |= ui

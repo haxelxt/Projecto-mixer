@@ -1,18 +1,18 @@
-# AutoEQ · Projecto-mixer
+# Rickroll AutoEQ · Projecto-mixer
 
-AutoEQ è un equalizzatore a 10 bande per Windows. Riconosce il brano in riproduzione su Spotify Desktop senza credenziali API e regola l’audio in base ai metadati. Se mancano dati, Live EQ può analizzare il segnale audio.
+Rickroll AutoEQ è un equalizzatore a 10 bande per Windows. Riconosce il brano in riproduzione su Spotify Desktop senza credenziali API e regola l’audio in base ai metadati. Se mancano dati, Live EQ può analizzare il segnale audio.
 
 ## Avvio su Windows
 
-Estrai il pacchetto ZIP di AutoEQ per Windows x64 mantenendo la sottocartella `data`. Per compilare dal repository segui la sezione Sviluppo.
+Estrai il pacchetto ZIP di Rickroll AutoEQ per Windows x64 mantenendo la sottocartella `data`. Per compilare dal repository segui la sezione Sviluppo.
 
-Servono **due uscite audio distinte**. AutoEQ elabora tutto il suono della seconda uscita e lo riproduce su quella predefinita.
+Servono **due uscite audio distinte**. Rickroll AutoEQ elabora tutto il suono della seconda uscita e lo riproduce su quella predefinita.
 
 1. Imposta le cuffie come uscita predefinita. In **Impostazioni → Sistema → Audio → Mixer volume**, assegna Spotify alla seconda uscita, ad esempio un monitor HDMI o un cavo audio virtuale già installato. Per evitare il doppio ascolto, silenzia il monitor dai suoi comandi lasciando attivo il volume di Windows.
-2. Apri `AutoEQ.exe` e scegli la seconda uscita nella guida iniziale. Per riaprirla usa **Audio Devices → Setup guide**.
+2. Apri `Rickroll-AutoEQ.exe` e scegli la seconda uscita nella guida iniziale. Per riaprirla usa **Audio Devices → Setup guide**.
 3. Riproduci un brano a volume basso. In **Dashboard** verifica il titolo, la modalità **Auto** e lo stato **EQ ON**.
 
-AutoEQ ricorda la sorgente e segue l’uscita predefinita di Windows. **Se scolleghi le cuffie, l’audio può passare agli altoparlanti.** Quando la sorgente manca o coincide con l’uscita predefinita, AutoEQ aspetta che siano di nuovo disponibili due uscite distinte.
+Rickroll AutoEQ ricorda la sorgente e segue l’uscita predefinita di Windows. **Se scolleghi le cuffie, l’audio può passare agli altoparlanti.** Quando la sorgente manca o coincide con l’uscita predefinita, Rickroll AutoEQ aspetta che siano di nuovo disponibili due uscite distinte.
 
 Per cancellare la sorgente salvata e tornare all’ascolto diretto, premi **Stop routing** e ripristina l’uscita di Spotify nel mixer di Windows.
 

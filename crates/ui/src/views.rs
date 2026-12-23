@@ -39,7 +39,7 @@ pub fn spotify_dot_color(status: PlaybackStatus) -> Color32 {
 pub fn render_sidebar(ui: &mut Ui, state: &mut UiState) {
     ui.vertical(|ui| {
         ui.add_space(6.0);
-        for tab in NavTab::ALL {
+        for tab in NavTab::SIDEBAR {
             let selected = state.active_tab == tab;
             let fill = if selected {
                 Color32::from_rgba_unmultiplied(16, 185, 129, 28)
