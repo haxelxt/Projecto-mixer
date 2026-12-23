@@ -48,6 +48,16 @@ fn window_icon_decodes_at_full_size() -> image::ImageResult<()> {
     Ok(())
 }
 
+fn initial_curve(config: &AppConfig) -> EqCurve {
+    EqCurve {
+        intensity: config.intensity,
+        auto_headroom: config.auto_headroom,
+        clipping_protection: config.clipping_protection,
+        bypass: !config.global_enabled || config.mode == OperatingMode::Bypass,
+        ..Default::default()
+    }
+}
+
 fn main() -> eframe::Result<()> {
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,autoeq=debug"));
@@ -96,7 +106,11 @@ fn main() -> eframe::Result<()> {
         || std::env::var("AUTOEQ_SIMULATE").ok().as_deref() == Some("1")
         || !cfg!(target_os = "windows");
 
-    let playlist = demo_playlist();
+    let playlist = if force_sim {
+        demo_playlist()
+    } else {
+        Vec::new()
+    };
     let sim_labels: Vec<String> = playlist
         .iter()
         .map(|t| {
@@ -130,75 +144,40 @@ fn main() -> eframe::Result<()> {
     };
 
     let (media_source, sim_controller): (Arc<dyn MediaSource>, Option<SimulatedMediaController>) =
-        if force_sim {
-            let initial = playlist.first().cloned().unwrap_or_default();
-            let (src, ctrl) = SimulatedMediaSource::new(initial);
-            (Arc::new(src), Some(ctrl))
-        } else {
-            #[cfg(target_os = "windows")]
-            {
-                (Arc::new(autoeq_spotify::GsmtcMediaSource::new()), None)
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
+        match force_sim {
+            #[cfg(windows)]
+            false => (Arc::new(autoeq_spotify::GsmtcMediaSource::new()), None),
+            _ => {
                 let initial = playlist.first().cloned().unwrap_or_default();
                 let (src, ctrl) = SimulatedMediaSource::new(initial);
                 (Arc::new(src), Some(ctrl))
             }
         };
 
-    let audio_backend: Arc<dyn AudioBackend> = if force_sim {
-        Arc::new(SimulatedAudioBackend::new(paths.data_dir.clone()))
-    } else {
-        #[cfg(target_os = "windows")]
-        {
-            Arc::new(autoeq_audio::native::NativeBackend::default())
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            Arc::new(SimulatedAudioBackend::new(paths.data_dir.clone()))
-        }
+    let audio_backend: Arc<dyn AudioBackend> = match force_sim {
+        #[cfg(windows)]
+        false => Arc::new(autoeq_audio::native::NativeBackend::default()),
+        _ => Arc::new(SimulatedAudioBackend::new(&paths.data_dir)),
     };
 
     let tray = TrayController::create();
 
-    let worker_paths = paths.clone();
-    let worker_config = config.clone();
-    let worker_overrides = overrides.clone();
-    let worker_db = Arc::clone(&db);
-    let worker_backend = Arc::clone(&audio_backend);
-    let worker_event_tx = event_tx.clone();
-    let worker_presets = presets.clone();
-    let worker_playlist = playlist.clone();
-
     let shutdown_backend = Arc::clone(&audio_backend);
-    let rt_handle = rt.handle().clone();
+    rt.spawn(run_background_worker(
+        paths.clone(),
+        config.clone(),
+        presets,
+        db,
+        overrides.clone(),
+        media_source,
+        sim_controller,
+        playlist,
+        Arc::clone(&audio_backend),
+        cmd_rx,
+        event_tx,
+    ));
 
-    rt.spawn(async move {
-        run_background_worker(
-            worker_paths,
-            worker_config,
-            worker_presets,
-            worker_db,
-            worker_overrides,
-            media_source,
-            sim_controller,
-            worker_playlist,
-            worker_backend,
-            cmd_rx,
-            worker_event_tx,
-        )
-        .await;
-    });
-
-    let initial_curve = EqCurve {
-        intensity: config.intensity,
-        auto_headroom: config.auto_headroom,
-        clipping_protection: config.clipping_protection,
-        bypass: !config.global_enabled || config.mode == OperatingMode::Bypass,
-        ..Default::default()
-    };
-
+    let initial_curve = initial_curve(&config);
     let ui_state = AutoEqUiState {
         adaptive: None,
         lastfm_key_draft: None,
@@ -208,7 +187,8 @@ fn main() -> eframe::Result<()> {
         config,
         track: TrackInfo::default(),
         classification: ClassificationResult::default(),
-        curve_a: initial_curve.clone(),
+        apo_preview: format_equalizer_apo_config(&initial_curve),
+        curve_a: initial_curve,
         curve_b: EqCurve::flat(),
         active_slot: AbSlot::A,
         backend_status: Default::default(),
@@ -217,7 +197,6 @@ fn main() -> eframe::Result<()> {
         overrides,
         preference_events: pref_events,
         spectrum: SpectrumSnapshot::default(),
-        apo_preview: format_equalizer_apo_config(&initial_curve),
         logs: VecDeque::from([
             format!(
                 "AutoEQ initialized (config: {})",
@@ -228,7 +207,7 @@ fn main() -> eframe::Result<()> {
                 if force_sim {
                     "Container / Simulated Media & Audio Backend"
                 } else {
-                    "Native Windows (GSMTC + Equalizer APO)"
+                    "Native Windows (GSMTC + WASAPI)"
                 }
             ),
         ]),
@@ -284,7 +263,7 @@ fn main() -> eframe::Result<()> {
     );
 
     // Safe shutdown: restore neutral curve so Windows audio is not left modified.
-    let _ = rt_handle.block_on(async move { shutdown_backend.restore_neutral().await });
+    let _ = rt.block_on(shutdown_backend.restore_neutral());
     res
 }
 
@@ -341,13 +320,7 @@ async fn run_background_worker(
     let mut agent = metadata_agent::Agent::with_catalog(&paths.data_dir);
     let mut current = ClassificationResult::default();
     let mut user_edited = false;
-    let mut manual_curve = EqCurve {
-        intensity: config.intensity,
-        auto_headroom: config.auto_headroom,
-        clipping_protection: config.clipping_protection,
-        bypass: !config.global_enabled || config.mode == OperatingMode::Bypass,
-        ..Default::default()
-    };
+    let mut manual_curve = initial_curve(&config);
     let mut active_curve = manual_curve.clone();
     let mut adaptive: Option<adaptive::Session> = None;
     let mut fft = autoeq_dsp::SpectralAnalyzer::new();
@@ -455,7 +428,7 @@ async fn run_background_worker(
                     let ov = UserOverride {
                         scope,
                         match_key,
-                        display_label: display_label.clone(),
+                        display_label,
                         preset_id,
                         custom_curve,
                         updated_at: String::new(),
@@ -477,7 +450,7 @@ async fn run_background_worker(
                             message: format!(
                                 "Saved {} override for '{}'",
                                 scope.label(),
-                                display_label
+                                ov.display_label
                             ),
                             is_error: false,
                         });
@@ -689,12 +662,8 @@ async fn run_background_worker(
                     input_path,
                     output_path,
                 } => {
-                    let curve_snapshot = active_curve.clone();
-                    match process_wav_with_curve(
-                        &input_path,
-                        output_path.as_deref(),
-                        &curve_snapshot,
-                    ) {
+                    match process_wav_with_curve(&input_path, output_path.as_deref(), &active_curve)
+                    {
                         Ok(report) => {
                             let _ = event_tx.send(RuntimeUiEvent::LogLine(format!(
                                 "Local DSP processed '{}' -> clipped={}",
@@ -713,14 +682,13 @@ async fn run_background_worker(
                 UiCommand::GenerateAndRunTestWav { kind } => {
                     let in_wav = paths.data_dir.join("test_signal.wav");
                     let out_wav = paths.data_dir.join("test_signal_eq.wav");
-                    let curve_snapshot = active_curve.clone();
                     if let Err(err) = generate_test_wav(&in_wav, kind, 2.0) {
                         let _ = event_tx.send(RuntimeUiEvent::Toast {
                             message: format!("Failed to generate test WAV: {err}"),
                             is_error: true,
                         });
                     } else {
-                        match process_wav_with_curve(&in_wav, Some(&out_wav), &curve_snapshot) {
+                        match process_wav_with_curve(&in_wav, Some(&out_wav), &active_curve) {
                             Ok(report) => {
                                 let _ = event_tx.send(RuntimeUiEvent::LogLine(format!(
                                     "Generated & processed {} -> out_rms={:.1} dBFS",

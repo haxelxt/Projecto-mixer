@@ -1,4 +1,4 @@
-use egui::{vec2, Color32, Rect, Sense, Ui};
+use egui::{Color32, Rect, Sense, Ui, vec2};
 use std::time::Duration;
 
 pub fn render(ui: &mut Ui) {

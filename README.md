@@ -12,7 +12,7 @@ AutoEQ è un equalizzatore a 10 bande scritto in Rust. Su Windows riconosce il b
 
 ## Primo avvio su Windows
 
-**Con l’eseguibile già compilato**, apri `winbuild\AutoEQ.exe`. Il catalogo offline si trova in `winbuild\data\catalog.sqlite` ed è gestito con Git LFS. Se dopo il clone il file è di pochi byte, installa Git LFS ed esegui `git lfs pull` dalla radice del progetto. Per trasferire l’app su un altro PC, copia l’eseguibile insieme alla sottocartella `data`.
+**Con l’eseguibile già compilato**, apri `winbuild\AutoEQ.exe`. Il catalogo offline si trova in `winbuild\data\catalog.sqlite` ed è gestito con Git LFS. Se dopo il clone il file è di pochi byte, installa Git LFS ed esegui `git lfs pull` dalla radice del progetto. Per trasferire l’app su un altro PC, copia l’eseguibile, la sottocartella `data`, `LEGGIMI.txt` e `LICENZE.txt`.
 
 **Partendo dai sorgenti**, installa [Rust stabile](https://rustup.rs/) con supporto all’edizione 2024 e gli strumenti di compilazione C++ di Visual Studio per il target MSVC. Dopo un clone Git, segui [Ricostruire il catalogo](#ricostruire-il-catalogo) per ottenere i dati offline. Avvia l’app dalla radice del repository con `cargo run --locked -p autoeq`.
 
@@ -221,6 +221,14 @@ Apri `http://localhost:6080/vnc.html`, seleziona **Connect** e cambia brano dal 
 ### Verificare il DSP con un file WAV
 
 In **Diagnostics → Local Audio File DSP Tester** seleziona un WAV o genera un segnale di prova. Applica la curva corrente, confronta i livelli RMS e di picco prima e dopo l’elaborazione, osserva lo spettro FFT ed esporta il WAV elaborato. In Docker la cartella del repository è montata in `/workspace`.
+
+## Licenze e attribuzioni
+
+Il codice originale del progetto è distribuito con [licenza MIT](LICENSE). Il [catalogo offline](#catalogo-musicale-offline) deriva dal dataset di Oleg Fostenko, pubblicato su [Zenodo](https://zenodo.org/records/11453410) con licenza [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Le librerie e i font mantengono le rispettive licenze.
+
+Per la versione Windows x64, [LICENZE.txt](winbuild/LICENZE.txt) raccoglie i testi e i riferimenti ai sorgenti delle dipendenze. Prima di preparare una release, esegui `node scripts/windows-licenses.mjs` dalla radice con Cargo disponibile e verifica le variazioni. Lo script usa `Cargo.lock` e il grafo delle dipendenze di AutoEQ per Windows. Le risorse aggiunte a mano richiedono un controllo separato.
+
+La provenienza e la licenza dell’icona `assets/rickroll.ico`, incorporata nell’eseguibile Windows, restano da documentare prima di una nuova distribuzione.
 
 ## Sviluppo e verifiche
 

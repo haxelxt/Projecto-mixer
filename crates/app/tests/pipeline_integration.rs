@@ -20,7 +20,11 @@ async fn end_to_end_simulated_pipeline_switches_curves_and_processes_audio() {
 
     let playlist = demo_playlist();
     let (media, ctrl) = SimulatedMediaSource::new(playlist[0].clone());
-    let backend = SimulatedAudioBackend::new(temp_dir.clone());
+    let backend = SimulatedAudioBackend::new(&temp_dir);
+    let status = backend.setup_integration().await.unwrap();
+    assert!(status.is_simulated && status.active && status.eq_apo_include_configured);
+    let apo_file = temp_dir.join("simulated_autoeq_apo.txt");
+    let neutral = std::fs::read_to_string(&apo_file).unwrap();
     let classifier = ClassifierEngine::new();
     let db = Database::open_in_memory().unwrap();
 
@@ -31,8 +35,8 @@ async fn end_to_end_simulated_pipeline_switches_curves_and_processes_audio() {
     let curve1 = presets.get(&cls1.preset_id).unwrap().to_eq_curve(Some(0.8));
     backend.apply_curve(&curve1).await.unwrap();
 
-    let apo_file = temp_dir.join("simulated_autoeq_apo.txt");
     let content1 = std::fs::read_to_string(&apo_file).unwrap();
+    assert_ne!(content1, neutral);
     assert!(content1.contains("GraphicEQ:"));
 
     // 2. Metallica - Nothing Else Matters -> Acoustic
@@ -44,6 +48,8 @@ async fn end_to_end_simulated_pipeline_switches_curves_and_processes_audio() {
     backend.apply_curve(&curve2).await.unwrap();
     let content2 = std::fs::read_to_string(&apo_file).unwrap();
     assert_ne!(content1, content2);
+    backend.restore_neutral().await.unwrap();
+    assert_eq!(std::fs::read_to_string(&apo_file).unwrap(), neutral);
 
     // 3. Process local test WAV with DSP engine
     let in_wav = temp_dir.join("music_sim.wav");

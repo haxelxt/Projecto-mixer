@@ -18,3 +18,15 @@ Primo ascolto con Spotify Desktop
 Per tornare all'ascolto diretto, premi Stop routing e ripristina l'uscita
 di Spotify nel mixer volume di Windows.
 
+Licenze e crediti
+
+Il codice originale di Projecto-mixer è distribuito con licenza MIT.
+Conserva LICENZE.txt insieme all'eseguibile. Contiene la licenza del progetto,
+le attribuzioni delle librerie e dei font e i riferimenti ai sorgenti.
+
+Il catalogo data\catalog.sqlite deriva da "Almost a million Spotify tracks",
+Oleg Fostenko (2024), v1, Zenodo, https://doi.org/10.5281/zenodo.11453410
+Licenza Creative Commons Attribuzione 4.0 Internazionale (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+AutoEQ seleziona e normalizza i campi del CSV e li indicizza in SQLite.
+

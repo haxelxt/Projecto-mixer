@@ -9,6 +9,8 @@ async-trait.workspace = true
 autoeq-core = { path = "../core" }
 autoeq-dsp = { path = "../dsp" }
 hound.workspace = true
+
+[dev-dependencies]
 tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]

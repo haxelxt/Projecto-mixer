@@ -1,23 +1,18 @@
 use crate::apo_format::format_equalizer_apo_config;
 use async_trait::async_trait;
 use autoeq_core::{AudioBackend, AudioDeviceInfo, BackendStatus, EqCurve, Result};
-use std::path::PathBuf;
-use tokio::sync::RwLock;
+use std::path::{Path, PathBuf};
 
 /// Cross-platform simulated Equalizer APO backend for Linux/Docker development and tests.
 /// Writes the exact Equalizer APO config text into a local file so behavior can be inspected.
 pub struct SimulatedAudioBackend {
     preview_file: PathBuf,
-    active_curve: RwLock<EqCurve>,
-    include_configured: RwLock<bool>,
 }
 
 impl SimulatedAudioBackend {
-    pub fn new(data_dir: PathBuf) -> Self {
+    pub fn new(data_dir: impl AsRef<Path>) -> Self {
         Self {
-            preview_file: data_dir.join("simulated_autoeq_apo.txt"),
-            active_curve: RwLock::new(EqCurve::flat()),
-            include_configured: RwLock::new(true),
+            preview_file: data_dir.as_ref().join("simulated_autoeq_apo.txt"),
         }
     }
 }
@@ -29,14 +24,13 @@ impl AudioBackend for SimulatedAudioBackend {
     }
 
     async fn inspect_status(&self) -> Result<BackendStatus> {
-        let configured = *self.include_configured.read().await;
         Ok(BackendStatus {
             backend_name: self.name().to_string(),
             connected: true,
-            active: configured,
+            active: true,
             is_simulated: true,
             eq_apo_installed: false,
-            eq_apo_include_configured: configured,
+            eq_apo_include_configured: true,
             eq_apo_writable: true,
             sample_rate_hz: Some(48_000),
             channels: Some(2),
@@ -77,7 +71,6 @@ impl AudioBackend for SimulatedAudioBackend {
         }
         let text = format_equalizer_apo_config(curve);
         std::fs::write(&self.preview_file, text)?;
-        *self.active_curve.write().await = curve.clone();
         Ok(())
     }
 
@@ -86,7 +79,6 @@ impl AudioBackend for SimulatedAudioBackend {
     }
 
     async fn setup_integration(&self) -> Result<BackendStatus> {
-        *self.include_configured.write().await = true;
         self.restore_neutral().await?;
         self.inspect_status().await
     }

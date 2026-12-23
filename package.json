@@ -1,6 +1,7 @@
 {
   "name": "autoeq",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "start": "cargo run --locked -p autoeq",
     "dev": "npm start",

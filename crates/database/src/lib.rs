@@ -7,7 +7,7 @@ use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 /// Thread-safe SQLite store for user overrides, metadata cache, and local preference history.
 pub struct Database {
@@ -36,17 +36,14 @@ impl Database {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(path).map_err(|e| AutoEqError::Database(e.to_string()))?;
-        let db = Self {
-            conn: Mutex::new(conn),
-        };
-        db.init_schema()?;
-        Ok(db)
+        Self::from_connection(Connection::open(path).map_err(database_error)?)
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        let conn =
-            Connection::open_in_memory().map_err(|e| AutoEqError::Database(e.to_string()))?;
+        Self::from_connection(Connection::open_in_memory().map_err(database_error)?)
+    }
+
+    fn from_connection(conn: Connection) -> Result<Self> {
         let db = Self {
             conn: Mutex::new(conn),
         };
@@ -54,11 +51,14 @@ impl Database {
         Ok(db)
     }
 
-    fn init_schema(&self) -> Result<()> {
-        let conn = self
-            .conn
+    fn connection(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.conn
             .lock()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+            .map_err(|e| AutoEqError::Database(e.to_string()))
+    }
+
+    fn init_schema(&self) -> Result<()> {
+        let conn = self.connection()?;
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS user_overrides (
@@ -90,15 +90,12 @@ impl Database {
             );
             ",
         )
-        .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        .map_err(database_error)?;
         Ok(())
     }
 
     pub fn upsert_override(&self, ov: &UserOverride) -> Result<()> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        let conn = self.connection()?;
         let curve_json = ov
             .custom_curve
             .as_ref()
@@ -125,21 +122,18 @@ impl Database {
                 Utc::now().to_rfc3339(),
             ],
         )
-        .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        .map_err(database_error)?;
         Ok(())
     }
 
     pub fn list_overrides(&self) -> Result<Vec<UserOverride>> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        let conn = self.connection()?;
         let mut stmt = conn
             .prepare(
                 "SELECT scope, match_key, display_label, preset_id, custom_curve_json, updated_at
                  FROM user_overrides ORDER BY updated_at DESC",
             )
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+            .map_err(database_error)?;
 
         let rows = stmt
             .query_map([], |row| {
@@ -157,25 +151,19 @@ impl Database {
                     updated_at: row.get(5)?,
                 })
             })
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+            .map_err(database_error)?;
 
-        let mut out = Vec::new();
-        for item in rows {
-            out.push(item.map_err(|e| AutoEqError::Database(e.to_string()))?);
-        }
-        Ok(out)
+        rows.collect::<rusqlite::Result<_>>()
+            .map_err(database_error)
     }
 
     pub fn delete_override(&self, scope: OverrideScope, match_key: &str) -> Result<()> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        let conn = self.connection()?;
         conn.execute(
             "DELETE FROM user_overrides WHERE scope = ?1 AND match_key = ?2",
             params![scope_to_str(scope), match_key.trim().to_lowercase()],
         )
-        .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        .map_err(database_error)?;
         Ok(())
     }
 
@@ -184,10 +172,7 @@ impl Database {
     }
 
     pub fn cached_metadata_age(&self, cache_key: &str) -> Result<Option<(TrackMetadataHint, i64)>> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        let conn = self.connection()?;
         let row = conn
             .query_row(
                 "SELECT primary_genre, subgenre, secondary_genres_json, tags_json, provider_name, confidence,
@@ -208,15 +193,12 @@ impl Database {
                 },
             )
             .optional()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+            .map_err(database_error)?;
         Ok(row)
     }
 
     pub fn put_cached_metadata(&self, cache_key: &str, hint: &TrackMetadataHint) -> Result<()> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        let conn = self.connection()?;
         let sec_json = serde_json::to_string(&hint.secondary_genres)
             .map_err(|e| AutoEqError::Serialization(e.to_string()))?;
         let tags_json = serde_json::to_string(&hint.tags)
@@ -246,7 +228,7 @@ impl Database {
                 Utc::now().to_rfc3339(),
             ],
         )
-        .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        .map_err(database_error)?;
         Ok(())
     }
 
@@ -257,10 +239,7 @@ impl Database {
         genre: &str,
         band_deltas: &[f32; EQ_BAND_COUNT],
     ) -> Result<()> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        let conn = self.connection()?;
         let deltas_json = serde_json::to_string(band_deltas)
             .map_err(|e| AutoEqError::Serialization(e.to_string()))?;
         conn.execute(
@@ -268,21 +247,18 @@ impl Database {
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![artist, title, genre, deltas_json, Utc::now().to_rfc3339()],
         )
-        .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        .map_err(database_error)?;
         Ok(())
     }
 
     pub fn list_preference_events(&self) -> Result<Vec<PreferenceEvent>> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        let conn = self.connection()?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, artist, title, genre, band_deltas_json, created_at
                  FROM preference_events ORDER BY id DESC LIMIT 200",
             )
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+            .map_err(database_error)?;
 
         let rows = stmt
             .query_map([], |r| {
@@ -298,13 +274,10 @@ impl Database {
                     created_at: r.get(5)?,
                 })
             })
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+            .map_err(database_error)?;
 
-        let mut out = Vec::new();
-        for item in rows {
-            out.push(item.map_err(|e| AutoEqError::Database(e.to_string()))?);
-        }
-        Ok(out)
+        rows.collect::<rusqlite::Result<_>>()
+            .map_err(database_error)
     }
 
     pub fn export_all_json(&self) -> Result<String> {
@@ -317,10 +290,7 @@ impl Database {
     }
 
     pub fn wipe_all_personal_data(&self) -> Result<()> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        let conn = self.connection()?;
         conn.execute_batch(
             "
             DELETE FROM user_overrides;
@@ -328,9 +298,13 @@ impl Database {
             DELETE FROM preference_events;
             ",
         )
-        .map_err(|e| AutoEqError::Database(e.to_string()))?;
+        .map_err(database_error)?;
         Ok(())
     }
+}
+
+fn database_error(error: rusqlite::Error) -> AutoEqError {
+    AutoEqError::Database(error.to_string())
 }
 
 fn scope_to_str(scope: OverrideScope) -> &'static str {
@@ -377,8 +351,7 @@ mod tests {
                 .1
         };
         assert!((0..60).contains(&age()));
-        db.conn
-            .lock()
+        db.connection()
             .expect("lock")
             .execute(
                 "UPDATE metadata_cache SET updated_at=datetime('now','-31 days')",

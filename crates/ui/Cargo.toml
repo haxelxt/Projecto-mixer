@@ -15,7 +15,6 @@ eframe.workspace = true
 egui.workspace = true
 image.workspace = true
 rfd.workspace = true
-tracing.workspace = true
 
 [lints]
 workspace = true
