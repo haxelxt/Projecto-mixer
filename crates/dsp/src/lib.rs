@@ -1,6 +1,8 @@
+pub mod adaptive;
 pub mod analyzer;
 pub mod biquad;
 pub mod curve;
+pub mod features;
 pub mod processor;
 
 pub use analyzer::SpectralAnalyzer;

@@ -37,7 +37,7 @@
 - [ ] Dynamic lookahead soft-limiter for zero-clipping guarantee
 
 ## Milestone 6 — Adaptive Intra-Track Intelligence
-- [ ] Real-time spectral centroid, band energy, RMS, crest factor, and silence detection
-- [ ] Hysteresis + attack/release smoothing (1–3s preset transitions, ±2 dB adaptive correction cap)
+- [x] Real-time spectral centroid, band energy, spectral flux, RMS, crest factor, and silence detection
+- [x] Hysteresis and attack/release smoothing with a configurable 0–12 dB adaptive limit (default ±4 dB)
 - [ ] Local preference learning suggestions (detecting consistent user bass/treble bias per genre without overriding explicit rules)
 - [ ] Optional ONNX Runtime (`ort`) local audio feature classifier

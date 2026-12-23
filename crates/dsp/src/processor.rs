@@ -1,5 +1,5 @@
 use crate::biquad::{BiquadCoeffs, BiquadState};
-use crate::curve::{DEFAULT_BAND_Q, effective_gains_and_preamp};
+use crate::curve::{DEFAULT_BAND_Q, gains_at_rate};
 use autoeq_core::{EQ_BAND_COUNT, EQ_FREQUENCIES, EqCurve};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -15,23 +15,44 @@ pub struct DspMetrics {
 /// Zero-allocation real-time 10-band stereo biquad IIR processor.
 pub struct TenBandEqProcessor {
     sample_rate: f32,
+    current: FilterBank,
+    previous: FilterBank,
+    fade_remaining: usize,
+    applied_preamp_db: f32,
+    clipping_protection: bool,
+    bypass: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct FilterBank {
     coeffs: [BiquadCoeffs; EQ_BAND_COUNT],
     left_states: [BiquadState; EQ_BAND_COUNT],
     right_states: [BiquadState; EQ_BAND_COUNT],
     preamp_linear: f32,
-    applied_preamp_db: f32,
-    clipping_protection: bool,
-    bypass: bool,
+}
+
+impl FilterBank {
+    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let mut l = left * self.preamp_linear;
+        let mut r = right * self.preamp_linear;
+        for i in 0..EQ_BAND_COUNT {
+            l = self.left_states[i].process_sample(&self.coeffs[i], l);
+            r = self.right_states[i].process_sample(&self.coeffs[i], r);
+        }
+        (l, r)
+    }
 }
 
 impl TenBandEqProcessor {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             sample_rate: sample_rate.max(8_000.0),
-            coeffs: [BiquadCoeffs::identity(); EQ_BAND_COUNT],
-            left_states: [BiquadState::new(); EQ_BAND_COUNT],
-            right_states: [BiquadState::new(); EQ_BAND_COUNT],
-            preamp_linear: 1.0,
+            current: FilterBank {
+                preamp_linear: 1.0,
+                ..Default::default()
+            },
+            previous: FilterBank::default(),
+            fade_remaining: 0,
             applied_preamp_db: 0.0,
             clipping_protection: true,
             bypass: false,
@@ -44,21 +65,33 @@ impl TenBandEqProcessor {
     }
 
     pub fn reset_states(&mut self) {
-        for s in &mut self.left_states {
+        self.fade_remaining = 0;
+        for s in &mut self.current.left_states {
             s.reset();
         }
-        for s in &mut self.right_states {
+        for s in &mut self.current.right_states {
             s.reset();
         }
     }
 
+    /// Crossfade complete, stable cascades (including preamp) over 100 ms.
+    pub fn transition_curve(&mut self, curve: &EqCurve) {
+        let fade = !self.bypass && !curve.bypass;
+        self.previous = self.current;
+        self.update_curve(curve);
+        if fade {
+            self.fade_remaining = (self.sample_rate * 0.1) as usize;
+        }
+    }
+
     pub fn update_curve(&mut self, curve: &EqCurve) {
+        self.fade_remaining = 0;
         self.bypass = curve.bypass;
         self.clipping_protection = curve.clipping_protection;
-        let (gains, preamp_db) = effective_gains_and_preamp(curve);
+        let (gains, preamp_db) = gains_at_rate(curve, self.sample_rate);
         self.applied_preamp_db = preamp_db;
-        self.preamp_linear = 10.0_f32.powf(preamp_db / 20.0);
-        for (i, coeff) in self.coeffs.iter_mut().enumerate() {
+        self.current.preamp_linear = 10.0_f32.powf(preamp_db / 20.0);
+        for (i, coeff) in self.current.coeffs.iter_mut().enumerate() {
             *coeff = BiquadCoeffs::peaking_eq(
                 self.sample_rate,
                 EQ_FREQUENCIES[i],
@@ -85,11 +118,13 @@ impl TenBandEqProcessor {
             let (mut out_l, mut out_r) = if self.bypass {
                 (in_l, in_r)
             } else {
-                let mut l = in_l * self.preamp_linear;
-                let mut r = in_r * self.preamp_linear;
-                for i in 0..EQ_BAND_COUNT {
-                    l = self.left_states[i].process_sample(&self.coeffs[i], l);
-                    r = self.right_states[i].process_sample(&self.coeffs[i], r);
+                let (mut l, mut r) = self.current.process(in_l, in_r);
+                if self.fade_remaining > 0 {
+                    let (old_l, old_r) = self.previous.process(in_l, in_r);
+                    let t = self.fade_remaining as f32 / (self.sample_rate * 0.1);
+                    l += (old_l - l) * t;
+                    r += (old_r - r) * t;
+                    self.fade_remaining -= 1;
                 }
                 (l, r)
             };

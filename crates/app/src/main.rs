@@ -1,3 +1,6 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod adaptive;
 mod listening;
 mod metadata_agent;
 use autoeq_audio::{
@@ -22,6 +25,28 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
+
+#[cfg(windows)]
+fn window_icon() -> image::ImageResult<egui::IconData> {
+    let icon = image::load_from_memory_with_format(
+        include_bytes!("../../../assets/rickroll.ico"),
+        image::ImageFormat::Ico,
+    )?
+    .into_rgba8();
+    Ok(egui::IconData {
+        width: icon.width(),
+        height: icon.height(),
+        rgba: icon.into_raw(),
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn window_icon_decodes_at_full_size() -> image::ImageResult<()> {
+    let icon = window_icon()?;
+    assert_eq!((icon.width, icon.height), (256, 256));
+    Ok(())
+}
 
 fn main() -> eframe::Result<()> {
     let filter =
@@ -175,6 +200,7 @@ fn main() -> eframe::Result<()> {
     };
 
     let ui_state = AutoEqUiState {
+        adaptive: None,
         lastfm_key_draft: None,
         mb_test: String::new(),
         agent_status: "Initializing".into(),
@@ -226,16 +252,25 @@ fn main() -> eframe::Result<()> {
         demo_phase: 0.0,
     };
 
+    let viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1160.0, 760.0])
+        .with_min_inner_size([920.0, 620.0])
+        .with_title("AutoEQ — Intelligent Adaptive Equalizer");
+    #[cfg(windows)]
+    let viewport = match window_icon() {
+        Ok(icon) => viewport.with_icon(icon),
+        Err(err) => {
+            tracing::warn!(%err, "Could not decode window icon");
+            viewport
+        }
+    };
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1160.0, 760.0])
-            .with_min_inner_size([920.0, 620.0])
-            .with_title("AutoEQ — Intelligent Adaptive Equalizer"),
+        viewport,
         ..Default::default()
     };
 
     let tray_cmd_tx = cmd_tx.clone();
-    let app = AutoEqApp::new(ui_state, cmd_tx, event_rx);
+    let app = AutoEqApp::new(ui_state, cmd_tx, event_rx, audio_backend);
     let tray_wrapper = TrayUiBridge {
         inner: app,
         tray,
@@ -314,6 +349,7 @@ async fn run_background_worker(
         ..Default::default()
     };
     let mut active_curve = manual_curve.clone();
+    let mut adaptive: Option<adaptive::Session> = None;
     let mut fft = autoeq_dsp::SpectralAnalyzer::new();
     let mut profile = listening::ListeningProfile::default();
     let mut last_track_key = String::new();
@@ -491,36 +527,52 @@ async fn run_background_worker(
                         }
                     }
                 }
-                UiCommand::RouteAudio(source) => match backend.route_audio(source).await {
-                    Ok(status) => {
-                        profile = listening::ListeningProfile::default();
-                        if !user_edited {
-                            last_track_key.clear();
+                UiCommand::RouteAudio(source) => {
+                    // Do not seed a new stream with a correction from the old source.
+                    if let Some(session) = &adaptive
+                        && !user_edited
+                        && config.mode == OperatingMode::Adaptive
+                        && config.global_enabled
+                    {
+                        active_curve = session.base().clone();
+                        let _ = backend.apply_curve(&active_curve).await;
+                        last_track_key.clear();
+                    }
+                    match backend.route_audio(source).await {
+                        Ok(status) => {
+                            profile = listening::ListeningProfile::default();
+                            if !user_edited {
+                                last_track_key.clear();
+                            }
+                            let devices = backend.list_devices().await.unwrap_or_default();
+                            let _ = event_tx.send(RuntimeUiEvent::BackendUpdated {
+                                status,
+                                devices,
+                                apo_preview: format_equalizer_apo_config(&active_curve),
+                            });
+                            let _ = event_tx.send(RuntimeUiEvent::Toast {
+                                message: "Audio routing updated.".to_string(),
+                                is_error: false,
+                            });
                         }
-                        let devices = backend.list_devices().await.unwrap_or_default();
-                        let _ = event_tx.send(RuntimeUiEvent::BackendUpdated {
-                            status,
-                            devices,
-                            apo_preview: format_equalizer_apo_config(&active_curve),
-                        });
-                        let _ = event_tx.send(RuntimeUiEvent::Toast {
-                            message: "Audio routing updated.".to_string(),
-                            is_error: false,
-                        });
+                        Err(err) => {
+                            refresh_backend(
+                                Arc::clone(&backend),
+                                event_tx.clone(),
+                                active_curve.clone(),
+                            );
+                            let _ = event_tx.send(RuntimeUiEvent::Toast {
+                                message: format!("Routing failed: {err}"),
+                                is_error: true,
+                            });
+                        }
                     }
-                    Err(err) => {
-                        refresh_backend(
-                            Arc::clone(&backend),
-                            event_tx.clone(),
-                            active_curve.clone(),
-                        );
-                        let _ = event_tx.send(RuntimeUiEvent::Toast {
-                            message: format!("Routing failed: {err}"),
-                            is_error: true,
-                        });
-                    }
-                },
+                }
                 UiCommand::RestoreNeutral => {
+                    if config.mode == OperatingMode::Adaptive {
+                        user_edited = true;
+                        active_curve = EqCurve::flat();
+                    }
                     let _ = backend.restore_neutral().await;
                     let _ = event_tx.send(RuntimeUiEvent::Toast {
                         message: "Restored neutral EQ curve.".to_string(),
@@ -565,7 +617,7 @@ async fn run_background_worker(
                     if new_cfg.mode != config.mode
                         || new_cfg.global_enabled != config.global_enabled
                         || new_cfg.metadata_eq != config.metadata_eq
-                        || new_cfg.intensity != config.intensity
+                        || (new_cfg.intensity != config.intensity && adaptive.is_none())
                     {
                         last_track_key.clear();
                     }
@@ -697,6 +749,7 @@ async fn run_background_worker(
         }
 
         // Poll / react to media state
+        let mut adapt = false;
         if let Ok(track) = media.current_track().await {
             let track_key = format!(
                 "{}|{}|{:?}|{:?}",
@@ -803,7 +856,17 @@ async fn run_background_worker(
                         }
                     };
 
-                    if track_changed || status_changed || active_curve != next_curve {
+                    if adaptive::eligible(&config, &track, current.origin, user_edited) {
+                        let now = std::time::Instant::now();
+                        if let Some(session) = &mut adaptive
+                            && !track_changed
+                            && !status_changed
+                        {
+                            session.retarget(next_curve, now);
+                        } else {
+                            adaptive = Some(adaptive::Session::new(&next_curve, now));
+                        }
+                    } else if track_changed || status_changed || active_curve != next_curve {
                         active_curve = next_curve;
                         apply_and_notify(&backend, &event_tx, &active_curve).await;
                     }
@@ -819,11 +882,25 @@ async fn run_background_worker(
                     )));
                 }
             }
+            adapt = adaptive::eligible(&config, &track, current.origin, user_edited);
+            if adapt && let Some(session) = &mut adaptive {
+                session
+                    .tick(backend.as_ref(), &config, &mut active_curve, &event_tx)
+                    .await;
+            }
             let _ = event_tx.send(RuntimeUiEvent::TrackUpdated {
                 track,
                 classification: current.clone(),
                 applied_curve: active_curve.clone(),
             });
+        } else if adaptive.is_some() {
+            // Rebuild the base from the next successful player snapshot.
+            last_track_key.clear();
+            active_curve.bypass = true;
+            apply_and_notify(&backend, &event_tx, &active_curve).await;
+        }
+        if !adapt && adaptive.take().is_some() {
+            let _ = event_tx.send(RuntimeUiEvent::AdaptiveUpdated(None));
         }
 
         if let Some(ctrl) = &sim_controller {
@@ -840,7 +917,20 @@ async fn run_background_worker(
             let _ = event_tx.send(RuntimeUiEvent::AgentStatus(agent_status.clone()));
         }
 
-        let _ = media.wait_for_change(Duration::from_secs(1)).await;
+        let wait = media.wait_for_change(Duration::from_secs(1));
+        tokio::pin!(wait);
+        if let Some(session) = &mut adaptive {
+            loop {
+                tokio::select! {
+                    _ = &mut wait => break,
+                    _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                        session.tick(backend.as_ref(), &config, &mut active_curve, &event_tx).await;
+                    }
+                }
+            }
+        } else {
+            let _ = wait.await;
+        }
     }
 }
 

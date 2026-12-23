@@ -28,12 +28,12 @@
 - [x] Equalizer APO detection, safe `.autoeq.bak` backup, explicit `Include:` hook, atomic `GraphicEQ` writes, neutral restore
 - [x] Windows WASAPI audio device enumeration
 - [ ] Independent Rust WASAPI + Virtual Device per-app DSP engine (Milestone 5)
-- [ ] Real-time FFT spectrum & adaptive intra-track EQ (Milestones 5–6)
+- [x] Real-time FFT spectrum & adaptive intra-track EQ (Milestones 5–6)
 
 ## UI & Windows Desktop
 - [x] Custom dark anthracite + emerald/cyan `egui`/`eframe` UI
 - [x] Sidebar (8 views), Header, Now Playing, Interactive EQ Curve, 10 Custom Sliders, Bottom Control Bar
 - [x] Honest `"Analisi non disponibile"` state + explicit Demo Mode toggle
-- [x] Visibly disabled unimplemented `Adaptive` mode
+- [x] Adaptive mode with adjustable strength, speed, region weights and base curve overlay
 - [x] Single-instance mutex, AppData storage, System Tray, Optional Autostart
 - [ ] Windows Installer (NSIS / WiX)

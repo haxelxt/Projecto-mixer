@@ -420,6 +420,8 @@ dependencies = [
  "autoeq-ui",
  "eframe",
  "egui",
+ "find-msvc-tools",
+ "image",
  "tokio",
  "tracing",
  "tracing-subscriber",

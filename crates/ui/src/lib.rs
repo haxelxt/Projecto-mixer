@@ -1,14 +1,18 @@
+mod bob;
 pub mod state;
 pub mod theme;
 pub mod views;
 pub mod widgets;
 
-use autoeq_core::{OperatingMode, SpectrumSnapshot};
+use autoeq_core::{AudioBackend, OperatingMode, SpectrumSnapshot, SpectrumWindow};
 use autoeq_dsp::SpectralAnalyzer;
 use egui::{Color32, ColorImage, CornerRadius, RichText, Stroke, TextureHandle, TextureOptions};
 use state::{AppCommand, NavTab, UiEvent, UiState};
-use std::sync::mpsc::{Receiver, Sender};
-use std::time::Duration;
+use std::sync::{
+    Arc,
+    mpsc::{Receiver, Sender},
+};
+use std::time::{Duration, Instant};
 use theme::*;
 use views::*;
 use widgets::{draw_autoeq_logo, status_pill};
@@ -20,6 +24,9 @@ pub use state::{
 
 pub struct AutoEqApp {
     state: UiState,
+    backend: Arc<dyn AudioBackend>,
+    analyzer: SpectralAnalyzer,
+    last_signal: Option<Instant>,
     cmd_tx: Sender<AppCommand>,
     event_rx: Receiver<UiEvent>,
     cover_texture: Option<TextureHandle>,
@@ -28,9 +35,17 @@ pub struct AutoEqApp {
 }
 
 impl AutoEqApp {
-    pub fn new(state: UiState, cmd_tx: Sender<AppCommand>, event_rx: Receiver<UiEvent>) -> Self {
+    pub fn new(
+        state: UiState,
+        cmd_tx: Sender<AppCommand>,
+        event_rx: Receiver<UiEvent>,
+        backend: Arc<dyn AudioBackend>,
+    ) -> Self {
         Self {
             state,
+            backend,
+            analyzer: SpectralAnalyzer::new(),
+            last_signal: None,
             cmd_tx,
             event_rx,
             cover_texture: None,
@@ -42,6 +57,16 @@ impl AutoEqApp {
     fn drain_events(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.event_rx.try_recv() {
             match ev {
+                UiEvent::AdaptiveUpdated(view) => {
+                    if self.state.config.mode == OperatingMode::Adaptive
+                        && let Some(ref info) = view
+                    {
+                        self.state.curve_a = info.applied.clone();
+                        self.state.apo_preview =
+                            autoeq_audio::apo_format::format_equalizer_apo_config(&info.applied);
+                    }
+                    self.state.adaptive = view;
+                }
                 UiEvent::TrackUpdated {
                     track,
                     classification,
@@ -72,6 +97,11 @@ impl AutoEqApp {
                     devices,
                     apo_preview,
                 } => {
+                    if !status.active
+                        || status.active_device_name != self.state.backend_status.active_device_name
+                    {
+                        self.last_signal = None;
+                    }
                     if !self.state.config.first_run_completed && !status.is_simulated {
                         self.state.wizard_open = true;
                     }
@@ -92,7 +122,6 @@ impl AutoEqApp {
                     self.state.preference_events = preference_events;
                 }
                 UiEvent::LocalDspCompleted(report) => {
-                    self.state.spectrum = report.post_spectrum.clone();
                     self.state.local_dsp_report = Some(report);
                 }
                 UiEvent::LogLine(line) => {
@@ -106,6 +135,31 @@ impl AutoEqApp {
     }
 }
 
+fn update_live_spectrum(
+    analyzer: &mut SpectralAnalyzer,
+    snapshot: &mut SpectrumSnapshot,
+    last_signal: &mut Option<Instant>,
+    window: Option<SpectrumWindow>,
+) {
+    const TIMEOUT: Duration = Duration::from_millis(300);
+    if let Some(window) = window.filter(|w| w.captured_at.elapsed() < TIMEOUT) {
+        let frame = analyzer.analyze_mono(
+            &window.samples,
+            window.rate as f32,
+            "WASAPI · Live (Pre-EQ)",
+        );
+        if frame.peak_dbfs.is_some_and(|db| db > -100.0) {
+            *snapshot = frame;
+            *last_signal = Some(window.captured_at);
+        }
+    }
+    // WASAPI can send silent buffers or stop sending packets entirely.
+    if last_signal.is_none_or(|t| t.elapsed() >= TIMEOUT) && snapshot.available {
+        *snapshot = SpectrumSnapshot::default();
+        *last_signal = None;
+    }
+}
+
 impl eframe::App for AutoEqApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.theme_applied {
@@ -115,20 +169,32 @@ impl eframe::App for AutoEqApp {
 
         self.drain_events(ctx);
 
-        // Update explicit Demo Spectrum only if user enabled Demo Mode and no real local WAV report is active
+        let live = self.state.backend_status.active && !self.state.backend_status.is_simulated;
+        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let visible =
+            matches!(self.state.active_tab, NavTab::Dashboard | NavTab::Equalizer) && !is_minimized;
         if self.state.config.demo_spectrum_mode {
+            self.last_signal = None;
             self.state.demo_phase += 0.08;
             self.state.spectrum =
                 SpectralAnalyzer::generate_demo(self.state.demo_phase, self.state.active_curve());
-        } else if self.state.local_dsp_report.is_none() && self.state.spectrum.is_demo_data {
-            self.state.spectrum = SpectrumSnapshot::default();
+        } else if live && visible {
+            update_live_spectrum(
+                &mut self.analyzer,
+                &mut self.state.spectrum,
+                &mut self.last_signal,
+                self.backend.take_spectrum_window(),
+            );
+        } else {
+            self.last_signal = None;
+            if self.state.spectrum.available {
+                self.state.spectrum = SpectrumSnapshot::default();
+            }
         }
 
-        // Reduce CPU usage when minimized; poll briskly only when demo animation is active
-        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         if is_minimized {
             ctx.request_repaint_after(Duration::from_millis(1000));
-        } else if self.state.config.demo_spectrum_mode {
+        } else if visible && (live || self.state.config.demo_spectrum_mode) {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -237,8 +303,12 @@ impl eframe::App for AutoEqApp {
                         let norm = (pct / 100.0).clamp(0.0, 1.0);
                         self.state.active_curve_mut().intensity = norm;
                         self.state.config.intensity = norm;
-                        let snapshot = self.state.active_curve().clone();
-                        let _ = self.cmd_tx.send(AppCommand::UpdateCurve(snapshot));
+                        let command = if self.state.config.mode == OperatingMode::Adaptive {
+                            AppCommand::UpdateConfig(self.state.config.clone())
+                        } else {
+                            AppCommand::UpdateCurve(self.state.active_curve().clone())
+                        };
+                        let _ = self.cmd_tx.send(command);
                     }
 
                     ui.separator();
@@ -250,23 +320,12 @@ impl eframe::App for AutoEqApp {
                         OperatingMode::Personal,
                         OperatingMode::Bypass,
                     ] {
-                        let implemented = mode.is_implemented();
                         let selected = self.state.config.mode == mode;
-                        let label = if implemented {
-                            mode.label().to_string()
-                        } else {
-                            format!("{} (M6)", mode.label())
-                        };
-                        let resp =
-                            ui.add_enabled(implemented, egui::Button::selectable(selected, label));
-                        let resp = if !implemented {
-                            resp.on_disabled_hover_text(
-                                "Adaptive intra-track mode will be implemented in Milestone 6.",
-                            )
-                        } else {
-                            resp
-                        };
+                        let resp = ui.selectable_label(selected, mode.label());
                         if resp.clicked() {
+                            if mode == OperatingMode::Adaptive {
+                                self.state.active_slot = AbSlot::A;
+                            }
                             self.state.config.mode = mode;
                             let _ = self.cmd_tx.send(AppCommand::SetMode(mode));
                         }
@@ -346,6 +405,7 @@ impl eframe::App for AutoEqApp {
                 }
 
                 egui::ScrollArea::vertical().show(ui, |ui| match self.state.active_tab {
+                    NavTab::Bob => bob::render(ui),
                     NavTab::Dashboard => render_dashboard(
                         ui,
                         &mut self.state,
@@ -368,5 +428,58 @@ impl eframe::App for AutoEqApp {
 
         render_save_modal(&ctx, &mut self.state, &self.cmd_tx);
         render_wizard_modal(&ctx, &mut self.state, &self.cmd_tx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_spectrum_replaces_demo_and_expires_on_silence_or_missing_packets() {
+        let mut analyzer = SpectralAnalyzer::new();
+        let mut snapshot = SpectralAnalyzer::generate_demo(0.0, &autoeq_core::EqCurve::flat());
+        let mut last_signal = None;
+        let tone = || SpectrumWindow {
+            captured_at: Instant::now(),
+            rate: 48000,
+            samples: std::array::from_fn(|i| (std::f32::consts::TAU * i as f32 / 48.0).sin() * 0.5),
+        };
+        update_live_spectrum(&mut analyzer, &mut snapshot, &mut last_signal, Some(tone()));
+        assert!(snapshot.available && !snapshot.is_demo_data);
+        assert_eq!(snapshot.bands_normalized.len(), 24);
+        assert!(snapshot.peak_dbfs.is_some_and(|db| (db + 6.02).abs() < 0.1));
+        assert!(
+            snapshot
+                .spectral_centroid_hz
+                .is_some_and(|hz| (hz - 1000.0).abs() < 20.0)
+        );
+        update_live_spectrum(&mut analyzer, &mut snapshot, &mut last_signal, None);
+        assert!(snapshot.available);
+
+        let stale = Instant::now() - Duration::from_secs(1);
+        last_signal = Some(stale);
+        let silence = SpectrumWindow {
+            samples: [0.0; 2048],
+            ..tone()
+        };
+        update_live_spectrum(
+            &mut analyzer,
+            &mut snapshot,
+            &mut last_signal,
+            Some(silence),
+        );
+        assert!(!snapshot.available);
+        let old = SpectrumWindow {
+            captured_at: stale,
+            ..tone()
+        };
+        update_live_spectrum(&mut analyzer, &mut snapshot, &mut last_signal, Some(old));
+        assert!(!snapshot.available);
+        update_live_spectrum(&mut analyzer, &mut snapshot, &mut last_signal, Some(tone()));
+        assert!(snapshot.available);
+        last_signal = Some(stale);
+        update_live_spectrum(&mut analyzer, &mut snapshot, &mut last_signal, None);
+        assert!(!snapshot.available);
     }
 }

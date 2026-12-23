@@ -225,6 +225,10 @@ pub fn render_equalizer_section(
                     state.save_modal_open = true;
                 }
                 if ui.button("Reset").clicked() {
+                    if state.config.mode == OperatingMode::Adaptive {
+                        state.config.mode = OperatingMode::Manual;
+                        let _ = cmd_tx.send(AppCommand::SetMode(OperatingMode::Manual));
+                    }
                     let c = state.active_curve_mut();
                     c.bands_db = [0.0; 10];
                     c.preamp_db = 0.0;
@@ -241,8 +245,12 @@ pub fn render_equalizer_section(
                 }
                 if ui.selectable_label(!is_b, "A").clicked() && is_b {
                     state.active_slot = AbSlot::A;
-                    let snapshot = state.active_curve().clone();
-                    let _ = cmd_tx.send(AppCommand::UpdateCurve(snapshot));
+                    if state.config.mode == OperatingMode::Adaptive {
+                        let _ = cmd_tx.send(AppCommand::SetMode(OperatingMode::Adaptive));
+                    } else {
+                        let snapshot = state.active_curve().clone();
+                        let _ = cmd_tx.send(AppCommand::UpdateCurve(snapshot));
+                    }
                 }
                 if ui.small_button("A→B").clicked() {
                     state.curve_b = state.curve_a.clone();
@@ -253,17 +261,33 @@ pub fn render_equalizer_section(
 
         ui.add_space(6.0);
 
+        let adaptive =
+            state.config.mode == OperatingMode::Adaptive && state.active_slot == AbSlot::A;
+        if adaptive {
+            adaptive_monitor(ui, state);
+        }
         let ref_curve = match state.active_slot {
-            AbSlot::A => Some(state.curve_b.clone()),
-            AbSlot::B => Some(state.curve_a.clone()),
+            AbSlot::A if adaptive => state
+                .adaptive
+                .as_ref()
+                .filter(|_| state.config.adaptive.show_base)
+                .map(|view| &view.base),
+            AbSlot::A => Some(&state.curve_b),
+            AbSlot::B => Some(&state.curve_a),
         };
 
         let mut curve_copy = state.active_curve().clone();
-        let graph_changed = eq_curve_graph(ui, &mut curve_copy, ref_curve.as_ref(), 180.0);
+        let graph_changed = eq_curve_graph(ui, &mut curve_copy, ref_curve, 180.0, adaptive);
 
         if show_spectrum {
             ui.add_space(6.0);
-            spectrum_panel(ui, &state.spectrum, 74.0);
+            let status = &state.backend_status;
+            let live = status.active && !status.is_simulated;
+            let snapshot = match &state.local_dsp_report {
+                Some(report) if !live && !state.config.demo_spectrum_mode => &report.post_spectrum,
+                _ => &state.spectrum,
+            };
+            spectrum_panel(ui, snapshot, status, 74.0);
         }
 
         ui.add_space(8.0);
@@ -692,6 +716,103 @@ pub fn render_devices_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<App
     });
 }
 
+fn adaptive_monitor(ui: &mut Ui, state: &UiState) {
+    let cfg = &state.config.adaptive;
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(ACCENT_EMERALD_BRIGHT, "Adaptive");
+        let Some(view) = &state.adaptive else {
+            ui.small("Suspended · Check playback, EQ and preset overrides");
+            return;
+        };
+        ui.label(view.status);
+        ui.small(format!(
+            "Strength {:.0}%   ·   Limit ±{:.1} dB",
+            cfg.strength * 100.0,
+            cfg.gain_limit_db()
+        ));
+        if let Some(hz) = view.centroid_hz {
+            ui.small(format!("Centroid {hz:.0} Hz"));
+        }
+        if cfg.show_base {
+            ui.colored_label(TEXT_SECONDARY, "– – Base");
+            ui.colored_label(ACCENT_EMERALD_BRIGHT, "━ Applied");
+        }
+    });
+    if let Some(view) = &state.adaptive {
+        ui.horizontal_wrapped(|ui| {
+            for (region, name) in ["Bass", "Warmth", "Presence", "Air"].iter().enumerate() {
+                let delta = autoeq_dsp::adaptive::REGIONS
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &r)| r == region)
+                    .map(|(i, _)| view.applied.bands_db[i] - view.base.bands_db[i])
+                    .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+                    .unwrap_or(0.0);
+                ui.colored_label(
+                    if delta.abs() < 0.05 {
+                        TEXT_MUTED
+                    } else {
+                        ACCENT_CYAN
+                    },
+                    format!("{name} {delta:+.1} dB"),
+                )
+                .on_hover_text("Largest correction in this region before global intensity");
+            }
+        });
+    }
+}
+
+fn adaptive_controls(ui: &mut Ui, opts: &mut autoeq_core::AdaptiveConfig) -> bool {
+    use autoeq_core::ResponseSpeed;
+    let before = opts.clone();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Adaptive EQ").strong().color(ACCENT_CYAN));
+        if ui.button("Reset Adaptive EQ").clicked() {
+            *opts = Default::default();
+        }
+    });
+    ui.small("Follows the real pre-EQ signal in Adaptive mode. Saved overrides take priority.");
+    ui.add(
+        egui::Slider::new(&mut opts.max_gain_db, 0.0..=autoeq_core::MAX_GAIN_DB)
+            .step_by(0.1)
+            .suffix(" dB")
+            .text("Maximum Adaptive Correction"),
+    );
+    ui.small(
+        "Boost and cut per band. The combined curve stays within ±12 dB before global intensity.",
+    );
+    let percent = |ui: &mut Ui, value: &mut f32, label: &str| {
+        let mut pct = *value * 100.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut pct, 0.0..=100.0)
+                    .step_by(1.0)
+                    .suffix("%")
+                    .text(label),
+            )
+            .changed()
+        {
+            *value = pct / 100.0;
+        }
+    };
+    percent(ui, &mut opts.strength, "Adaptive Strength");
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Response Speed");
+        ui.selectable_value(&mut opts.speed, ResponseSpeed::Slow, "Slow");
+        ui.selectable_value(&mut opts.speed, ResponseSpeed::Balanced, "Balanced");
+        ui.selectable_value(&mut opts.speed, ResponseSpeed::Fast, "Fast");
+    });
+    for (weight, name) in opts
+        .regions
+        .iter_mut()
+        .zip(["Bass", "Warmth", "Presence", "Air"])
+    {
+        percent(ui, weight, name);
+    }
+    ui.checkbox(&mut opts.show_base, "Show Base Curve");
+    before != *opts
+}
+
 fn metadata_controls(ui: &mut Ui, opts: &mut autoeq_core::config::MetadataEqConfig) -> bool {
     let before = opts.clone();
     ui.horizontal_wrapped(|ui| {
@@ -702,7 +823,7 @@ fn metadata_controls(ui: &mut Ui, opts: &mut autoeq_core::config::MetadataEqConf
         }
     });
     ui.small(
-        "Auto and Personal • Saved overrides take priority. Disable to use the original presets.",
+        "Auto, Adaptive and Personal • Saved overrides take priority. Disable to use the original presets.",
     );
     ui.add_enabled_ui(opts.enabled, |ui| {
         tone_settings(ui, opts);
@@ -767,6 +888,8 @@ pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<Ap
         ui.add_space(8.0);
 
         let mut changed = metadata_controls(ui, &mut state.config.metadata_eq);
+        ui.separator();
+        changed |= adaptive_controls(ui, &mut state.config.adaptive);
         if state.config.metadata_eq.enabled {
             ui.separator();
             ui.label(RichText::new("Current track").strong());
@@ -779,7 +902,7 @@ pub fn render_settings_view(ui: &mut Ui, state: &mut UiState, cmd_tx: &Sender<Ap
             } else {
                 ui.small(&state.classification.reason);
                 ui.add_enabled_ui(false, |ui| {
-                    eq_curve_graph(ui, &mut state.curve_a.clone(), None, 125.0);
+                    eq_curve_graph(ui, &mut state.curve_a.clone(), None, 125.0, false);
                 });
             }
         }
@@ -1223,6 +1346,33 @@ pub fn render_sidebar(ui: &mut Ui, state: &mut UiState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_controls_and_overlay_render_at_both_limits() {
+        let ctx = egui::Context::default();
+        for max_gain_db in [0.0, 12.0] {
+            let mut cfg = autoeq_core::AdaptiveConfig {
+                max_gain_db,
+                ..Default::default()
+            };
+            let mut curve = EqCurve::flat();
+            curve.bands_db = [12.0, -12.0, 6.0, -6.0, 0.0, 3.0, 1.0, 0.0, -2.0, 4.0];
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                assert!(!adaptive_controls(ui, &mut cfg));
+                assert!(!eq_curve_graph(
+                    ui,
+                    &mut curve,
+                    Some(&EqCurve::flat()),
+                    180.0,
+                    true
+                ));
+            });
+            output.textures_delta.clear();
+            assert!(!output.shapes.is_empty());
+            assert_eq!(cfg.max_gain_db, max_gain_db);
+        }
+    }
+
     #[test]
     fn track_controls_render_without_mutating_saved_settings() {
         let ctx = egui::Context::default();

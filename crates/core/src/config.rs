@@ -7,6 +7,7 @@ use std::path::Path;
 pub struct AppConfig {
     pub mode: OperatingMode,
     pub metadata_eq: MetadataEqConfig,
+    pub adaptive: AdaptiveConfig,
     pub global_enabled: bool,
     pub intensity: f32,
     pub auto_headroom: bool,
@@ -35,6 +36,7 @@ impl Default for AppConfig {
         Self {
             mode: OperatingMode::Auto,
             metadata_eq: MetadataEqConfig::default(),
+            adaptive: AdaptiveConfig::default(),
             global_enabled: true,
             intensity: 0.80,
             auto_headroom: true,
@@ -128,6 +130,47 @@ impl Default for MetadataEqConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ResponseSpeed {
+    Slow,
+    #[default]
+    Balanced,
+    Fast,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdaptiveConfig {
+    pub max_gain_db: f32,
+    pub strength: f32,
+    pub speed: ResponseSpeed,
+    /// Bass, warmth, presence and air, in order.
+    pub regions: [f32; 4],
+    pub show_base: bool,
+}
+
+impl Default for AdaptiveConfig {
+    fn default() -> Self {
+        Self {
+            max_gain_db: 4.0,
+            strength: 0.6,
+            speed: ResponseSpeed::Balanced,
+            regions: [1.0; 4],
+            show_base: true,
+        }
+    }
+}
+
+impl AdaptiveConfig {
+    pub fn gain_limit_db(&self) -> f32 {
+        if self.max_gain_db.is_finite() {
+            self.max_gain_db.clamp(0.0, crate::MAX_GAIN_DB)
+        } else {
+            0.0
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -150,6 +193,10 @@ mod tests {
         let mut cfg: AppConfig = toml::from_str("intensity = 0.6").unwrap();
         assert_eq!(cfg.intensity, 0.6);
         assert!(cfg.metadata_eq.enabled);
+        assert_eq!(cfg.adaptive.gain_limit_db(), 4.0);
+        cfg.adaptive.max_gain_db = 12.0;
+        cfg.adaptive.speed = ResponseSpeed::Fast;
+        cfg.adaptive.regions[1] = 0.25;
         cfg.metadata_eq.tag_weight = 1.5;
         cfg.metadata_eq.max_gain_db = 2.2;
         cfg.collect_metadata = false;

@@ -91,7 +91,7 @@ impl ListeningProfile {
 mod tests {
     use super::*;
     #[test]
-    fn waits_for_signal_and_limits_correction() {
+    fn waits_for_signal_and_limits_correction() -> Result<(), &'static str> {
         let mut profile = ListeningProfile::default();
         let mut fft = SpectralAnalyzer::new();
         let mut cfg = AppConfig::default();
@@ -104,17 +104,22 @@ mod tests {
         });
         assert!(!profile.observe(&mut fft, vec![(48000, tone); 11]));
         assert!(profile.observe(&mut fft, vec![(48000, tone)]));
-        let curve = profile.curve(&mut class, &cfg).expect("live curve");
+        let curve = profile
+            .curve(&mut class, &cfg)
+            .ok_or("missing live curve")?;
         assert!(curve.bands_db[1] < 0.0);
         assert!(curve.bands_db.iter().all(|v| v.abs() <= 0.75));
         assert_eq!(class.origin, ClassificationOrigin::LocalAudioAnalysis);
         let mut fresh = ClassificationResult::default();
         cfg.metadata_eq.max_gain_db = 5.0;
-        let wider = profile.curve(&mut fresh, &cfg).unwrap();
+        let wider = profile
+            .curve(&mut fresh, &cfg)
+            .ok_or("missing wider curve")?;
         assert!(wider.bands_db.iter().any(|g| g.abs() > 2.0));
         assert!(wider.bands_db.iter().all(|g| g.abs() <= 5.0));
         class.origin = ClassificationOrigin::UserTrackOverride;
         assert!(profile.curve(&mut class, &cfg).is_none());
         assert!(!profile.observe(&mut fft, vec![(48000, tone)]));
+        Ok(())
     }
 }

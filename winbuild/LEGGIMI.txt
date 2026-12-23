@@ -2,7 +2,6 @@
 
 Copia l'intera cartella winbuild sul PC di destinazione e apri AutoEQ.exe.
 Mantieni data\catalog.sqlite accanto all'eseguibile, dentro la sottocartella data.
-Le preferenze personali vengono salvate in AppData sul PC in uso.
 
 Primo ascolto con Spotify Desktop
 

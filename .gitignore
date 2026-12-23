@@ -1,3 +1,6 @@
 /target/
 /data/tracks.csv*
 /data/catalog.sqlite*
+/winbuild/*.zip
+/winbuild/backup/
+winbuild/LEGGIMI.txt

@@ -65,7 +65,7 @@ impl EqCurve {
 pub enum OperatingMode {
     Manual,
     Auto,
-    /// Reserved for Milestone 6 (intra-track real-time adaptive EQ).
+    /// Continuously adapts the track curve to pre-EQ audio.
     Adaptive,
     Personal,
     Bypass,
@@ -80,10 +80,6 @@ impl OperatingMode {
             Self::Personal => "Personal",
             Self::Bypass => "Bypass",
         }
-    }
-
-    pub fn is_implemented(self) -> bool {
-        !matches!(self, Self::Adaptive)
     }
 }
 

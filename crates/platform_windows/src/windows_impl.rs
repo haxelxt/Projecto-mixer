@@ -89,7 +89,9 @@ impl TrayController {
         let _ = menu.append(&bypass_item);
         let _ = menu.append(&quit_item);
 
-        let icon = build_emerald_icon()?;
+        let icon = Icon::from_resource(1, Some((32, 32)))
+            .ok()
+            .or_else(build_emerald_icon)?;
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_tooltip("AutoEQ — Smart Spotify Equalizer")

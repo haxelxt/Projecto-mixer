@@ -1,7 +1,7 @@
 use crate::theme::*;
 use autoeq_core::{
-    EQ_BAND_COUNT, EQ_FREQUENCIES, EQ_FREQUENCY_LABELS, EqCurve, MAX_GAIN_DB, MIN_GAIN_DB,
-    SpectrumSnapshot,
+    BackendStatus, EQ_BAND_COUNT, EQ_FREQUENCIES, EQ_FREQUENCY_LABELS, EqCurve, MAX_GAIN_DB,
+    MIN_GAIN_DB, SpectrumSnapshot,
 };
 use autoeq_dsp::{compute_curve_response, effective_gains_and_preamp, log_spaced_frequencies};
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -59,6 +59,7 @@ pub fn eq_curve_graph(
     curve: &mut EqCurve,
     reference_curve: Option<&EqCurve>,
     height: f32,
+    highlight_delta: bool,
 ) -> bool {
     let desired = Vec2::new(ui.available_width(), height);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click_and_drag());
@@ -134,6 +135,12 @@ pub fn eq_curve_graph(
     }
 
     let sample_freqs = log_spaced_frequencies(20.0, 20_000.0, 96);
+    let resp_db = compute_curve_response(curve, 48_000.0, &sample_freqs, false);
+    let curve_pts: Vec<Pos2> = sample_freqs
+        .iter()
+        .zip(resp_db.iter())
+        .map(|(&f, &db)| Pos2::new(freq_to_x(f), db_to_y(db)))
+        .collect();
 
     // Optional A/B comparison curve
     if let Some(ref_curve) = reference_curve {
@@ -143,20 +150,29 @@ pub fn eq_curve_graph(
             .zip(ref_db.iter())
             .map(|(&f, &db)| Pos2::new(freq_to_x(f), db_to_y(db)))
             .collect();
-        p.add(egui::Shape::line(
-            ref_pts,
-            Stroke::new(1.3, Color32::from_rgba_unmultiplied(148, 163, 184, 120)),
-        ));
+        if highlight_delta {
+            for (a, b) in ref_pts.windows(2).zip(curve_pts.windows(2)) {
+                p.add(egui::Shape::convex_polygon(
+                    vec![a[0], a[1], b[1], b[0]],
+                    Color32::from_rgba_unmultiplied(16, 185, 129, 75),
+                    Stroke::NONE,
+                ));
+            }
+            p.extend(egui::Shape::dashed_line(
+                &ref_pts,
+                Stroke::new(1.5, TEXT_SECONDARY),
+                5.0,
+                4.0,
+            ));
+        } else {
+            p.add(egui::Shape::line(
+                ref_pts,
+                Stroke::new(1.3, Color32::from_rgba_unmultiplied(148, 163, 184, 120)),
+            ));
+        }
     }
 
     // Active biquad response curve
-    let resp_db = compute_curve_response(curve, 48_000.0, &sample_freqs, false);
-    let curve_pts: Vec<Pos2> = sample_freqs
-        .iter()
-        .zip(resp_db.iter())
-        .map(|(&f, &db)| Pos2::new(freq_to_x(f), db_to_y(db)))
-        .collect();
-
     let zero_y = db_to_y(0.0);
     if curve_pts.len() >= 2 {
         let mut fill_pts = Vec::with_capacity(curve_pts.len() + 2);
@@ -165,7 +181,9 @@ pub fn eq_curve_graph(
         if let Some(last) = curve_pts.last() {
             fill_pts.push(Pos2::new(last.x, zero_y));
         }
-        let fill_color = if curve.bypass {
+        let fill_color = if highlight_delta {
+            Color32::TRANSPARENT
+        } else if curve.bypass {
             Color32::from_rgba_unmultiplied(100, 116, 139, 25)
         } else {
             Color32::from_rgba_unmultiplied(16, 185, 129, 36)
@@ -359,8 +377,12 @@ fn custom_vertical_slider(ui: &mut Ui, value: &mut f32, bypassed: bool) -> bool 
     changed
 }
 
-/// Spectrum analyzer panel that truthfully reports unavailable analysis unless connected or Demo Mode is enabled.
-pub fn spectrum_panel(ui: &mut Ui, snapshot: &SpectrumSnapshot, height: f32) {
+pub fn spectrum_panel(
+    ui: &mut Ui,
+    snapshot: &SpectrumSnapshot,
+    status: &BackendStatus,
+    height: f32,
+) {
     let desired = Vec2::new(ui.available_width(), height);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
     let p = ui.painter_at(rect);
@@ -374,17 +396,33 @@ pub fn spectrum_panel(ui: &mut Ui, snapshot: &SpectrumSnapshot, height: f32) {
     );
 
     if !snapshot.available || snapshot.bands_normalized.is_empty() {
+        let (title, hint) = if status.is_simulated {
+            (
+                "Modalità simulata",
+                "Apri Diagnostics per analizzare un file WAV o generare un segnale di prova.",
+            )
+        } else if status.active {
+            (
+                "WASAPI in attesa di audio",
+                "Avvia la riproduzione e verifica l’uscita dell’app nel mixer volume di Windows.",
+            )
+        } else {
+            (
+                "Nessuna sorgente selezionata",
+                "In Audio Devices premi Use as source su un’uscita diversa da quella predefinita.",
+            )
+        };
         p.text(
             rect.center() - Vec2::new(0.0, 8.0),
             Align2::CENTER_CENTER,
-            "Analisi non disponibile",
+            title,
             FontId::proportional(14.0),
             TEXT_SECONDARY,
         );
         p.text(
             rect.center() + Vec2::new(0.0, 11.0),
             Align2::CENTER_CENTER,
-            "Real-time spectrum requires WASAPI DSP engine (Milestone 5) or Local File DSP Tester",
+            hint,
             FontId::proportional(11.0),
             TEXT_MUTED,
         );

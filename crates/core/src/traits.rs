@@ -1,8 +1,21 @@
 use crate::{AudioDeviceInfo, BackendStatus, EqCurve, Result, TrackInfo, TrackMetadataHint};
 use async_trait::async_trait;
 
-/// Abstraction over audio equalization backends (Equalizer APO on Windows,
-/// simulated backend in containers, or future Rust WASAPI/virtual DSP engine).
+/// One mono pre-EQ window, timestamped at capture so a paused UI can discard stale audio.
+pub struct SpectrumWindow {
+    pub captured_at: std::time::Instant,
+    pub rate: u32,
+    pub samples: [f32; 2048],
+}
+
+/// Longer pre-EQ window to resolve low octaves even at 96 kHz.
+pub struct AdaptiveWindow {
+    pub captured_at: std::time::Instant,
+    pub rate: u32,
+    pub samples: [f32; 8192],
+}
+
+/// Abstraction over native and simulated audio equalization backends.
 #[async_trait]
 pub trait AudioBackend: Send + Sync {
     fn name(&self) -> &str;
@@ -10,6 +23,19 @@ pub trait AudioBackend: Send + Sync {
     /// Drain short pre-EQ mono windows for analysis outside the audio thread.
     fn take_analysis_windows(&self) -> Vec<(u32, [f32; 2048])> {
         Vec::new()
+    }
+
+    /// Non-blocking display feed, independent of the per-song listening profile.
+    fn take_spectrum_window(&self) -> Option<SpectrumWindow> {
+        None
+    }
+
+    fn take_adaptive_windows(&self) -> Vec<AdaptiveWindow> {
+        Vec::new()
+    }
+
+    async fn transition_curve(&self, curve: &EqCurve) -> Result<()> {
+        self.apply_curve(curve).await
     }
 
     /// Start routing from a render endpoint, or stop when no source is supplied.

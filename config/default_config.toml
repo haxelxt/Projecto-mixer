@@ -15,3 +15,10 @@ lastfm_api_key = ""
 demo_spectrum_mode = false
 preferred_device_id = ""
 eq_apo_config_dir = ""
+
+[adaptive]
+max_gain_db = 4.0
+strength = 0.60
+speed = "Balanced"
+regions = [1.0, 1.0, 1.0, 1.0]
+show_base = true

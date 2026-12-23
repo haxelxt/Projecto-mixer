@@ -17,10 +17,11 @@ pub enum NavTab {
     Devices,
     Settings,
     Diagnostics,
+    Bob,
 }
 
 impl NavTab {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Dashboard,
         Self::Equalizer,
         Self::Presets,
@@ -29,6 +30,7 @@ impl NavTab {
         Self::Devices,
         Self::Settings,
         Self::Diagnostics,
+        Self::Bob,
     ];
 
     pub fn label(self) -> &'static str {
@@ -41,6 +43,7 @@ impl NavTab {
             Self::Devices => "Audio Devices",
             Self::Settings => "Settings",
             Self::Diagnostics => "Diagnostics",
+            Self::Bob => "BoB",
         }
     }
 }
@@ -92,9 +95,18 @@ pub enum AppCommand {
     },
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdaptiveView {
+    pub base: EqCurve,
+    pub applied: EqCurve,
+    pub status: &'static str,
+    pub centroid_hz: Option<f32>,
+}
+
 /// Events published by the background runtime to update UI state.
 #[derive(Debug, Clone)]
 pub enum UiEvent {
+    AdaptiveUpdated(Option<AdaptiveView>),
     AgentStatus(String),
     MusicBrainzTest(String),
     TrackUpdated {
@@ -122,6 +134,7 @@ pub enum UiEvent {
 
 /// Holds transient UI state plus latest snapshots from the backend.
 pub struct UiState {
+    pub adaptive: Option<AdaptiveView>,
     pub active_tab: NavTab,
     pub config: AppConfig,
     pub lastfm_key_draft: Option<String>,

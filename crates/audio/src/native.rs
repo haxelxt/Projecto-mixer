@@ -1,11 +1,14 @@
 use crate::wasapi_devices::{enumerate_render_devices, read_device_id};
 use async_trait::async_trait;
-use autoeq_core::{AudioBackend, AudioDeviceInfo, AutoEqError, BackendStatus, EqCurve, Result};
+use autoeq_core::{
+    AdaptiveWindow, AudioBackend, AudioDeviceInfo, AutoEqError, BackendStatus, EqCurve, Result,
+    SpectrumWindow,
+};
 use autoeq_dsp::TenBandEqProcessor;
 use std::{
-    sync::{Mutex, mpsc},
+    sync::{Arc, Mutex, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{Media::Audio::*, System::Com::*},
@@ -14,8 +17,67 @@ use windows::{
 
 struct Stream {
     windows: mpsc::Receiver<(u32, [f32; 2048])>,
-    changes: mpsc::Sender<EqCurve>,
+    spectrum: Arc<Mutex<Option<SpectrumWindow>>>,
+    adaptive: mpsc::Receiver<AdaptiveWindow>,
+    changes: mpsc::Sender<CurveChange>,
     worker: thread::JoinHandle<std::result::Result<(), String>>,
+}
+
+struct AnalysisTap {
+    adaptive: mpsc::SyncSender<AdaptiveWindow>,
+    long_window: Box<[f32; 8192]>,
+    profile: mpsc::SyncSender<(u32, [f32; 2048])>,
+    spectrum: Arc<Mutex<Option<SpectrumWindow>>>,
+    window: [f32; 2048],
+    index: usize,
+}
+
+impl AnalysisTap {
+    fn capture(&mut self, samples: &[f32], rate: u32) {
+        // Keep the original four profile windows per second. Reuse their buffer
+        // for up to four more display windows between profile samples.
+        let period = rate as usize / 4;
+        let stride = (period / 5).max(self.window.len());
+        for frame in samples.as_chunks::<2>().0 {
+            let mono = (frame[0] + frame[1]) * 0.5;
+            if self.index < self.long_window.len() {
+                self.long_window[self.index] = mono;
+                if self.index + 1 == period.min(self.long_window.len()) {
+                    let _ = self.adaptive.try_send(AdaptiveWindow {
+                        captured_at: Instant::now(),
+                        rate,
+                        samples: *self.long_window,
+                    });
+                }
+            }
+            let offset = self.index % stride;
+            if offset < self.window.len() {
+                self.window[offset] = mono;
+                if offset + 1 == self.window.len() {
+                    if self.index < stride {
+                        let _ = self.profile.try_send((rate, self.window));
+                    }
+                    // Never wait on the UI. Only the latest complete window matters.
+                    if let Ok(mut latest) = self.spectrum.try_lock() {
+                        *latest = Some(SpectrumWindow {
+                            captured_at: Instant::now(),
+                            rate,
+                            samples: self.window,
+                        });
+                    }
+                }
+            }
+            self.index += 1;
+            if self.index == period {
+                self.index = 0;
+            }
+        }
+    }
+}
+
+struct CurveChange {
+    curve: EqCurve,
+    smooth: bool,
 }
 
 struct State {
@@ -66,6 +128,23 @@ impl Drop for State {
     }
 }
 
+impl NativeBackend {
+    fn send_curve(&self, curve: &EqCurve, smooth: bool) -> Result<()> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.curve = curve.clone();
+        if let Some(stream) = &state.stream {
+            stream
+                .changes
+                .send(CurveChange {
+                    curve: curve.clone(),
+                    smooth,
+                })
+                .map_err(|_| AutoEqError::AudioBackend("Stream disconnected".into()))?;
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl AudioBackend for NativeBackend {
     fn name(&self) -> &str {
@@ -78,6 +157,21 @@ impl AudioBackend for NativeBackend {
             .stream
             .as_ref()
             .map(|stream| stream.windows.try_iter().take(8).collect())
+            .unwrap_or_default()
+    }
+
+    fn take_spectrum_window(&self) -> Option<SpectrumWindow> {
+        let state = self.0.try_lock().ok()?;
+        let stream = state.stream.as_ref()?;
+        stream.spectrum.try_lock().ok()?.take()
+    }
+
+    fn take_adaptive_windows(&self) -> Vec<AdaptiveWindow> {
+        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .stream
+            .as_ref()
+            .map(|stream| stream.adaptive.try_iter().take(4).collect())
             .unwrap_or_default()
     }
 
@@ -98,15 +192,11 @@ impl AudioBackend for NativeBackend {
     }
 
     async fn apply_curve(&self, curve: &EqCurve) -> Result<()> {
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.curve = curve.clone();
-        if let Some(stream) = &state.stream {
-            stream
-                .changes
-                .send(curve.clone())
-                .map_err(|_| AutoEqError::AudioBackend("Stream disconnected".into()))?;
-        }
-        Ok(())
+        self.send_curve(curve, false)
+    }
+
+    async fn transition_curve(&self, curve: &EqCurve) -> Result<()> {
+        self.send_curve(curve, true)
     }
 
     async fn restore_neutral(&self) -> Result<()> {
@@ -138,7 +228,17 @@ impl AudioBackend for NativeBackend {
         let route = format!("{} -> {}", src.name, dst.name);
         let destination = dst.id.clone();
         let (changes, rx) = mpsc::channel();
-        let (tap, windows) = mpsc::sync_channel(8);
+        let (profile, windows) = mpsc::sync_channel(8);
+        let (long_tx, adaptive) = mpsc::sync_channel(4);
+        let spectrum = Arc::new(Mutex::new(None));
+        let tap = AnalysisTap {
+            adaptive: long_tx,
+            long_window: Box::new([0.0; 8192]),
+            profile,
+            spectrum: Arc::clone(&spectrum),
+            window: [0.0; 2048],
+            index: 0,
+        };
         let (ready, init) = mpsc::channel();
         let curve = state.curve.clone();
         let worker = thread::Builder::new()
@@ -154,9 +254,11 @@ impl AudioBackend for NativeBackend {
             })
             .map_err(|e| AutoEqError::AudioBackend(e.to_string()))?;
         state.stream = Some(Stream {
+            adaptive,
             changes,
             worker,
             windows,
+            spectrum,
         });
         let Ok(rate) = init.recv() else {
             state.stop();
@@ -185,9 +287,9 @@ fn pump(
     source: &str,
     destination: &str,
     curve: EqCurve,
-    changes: mpsc::Receiver<EqCurve>,
+    changes: mpsc::Receiver<CurveChange>,
     ready: mpsc::Sender<u32>,
-    tap: mpsc::SyncSender<(u32, [f32; 2048])>,
+    mut tap: AnalysisTap,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     // SAFETY: both clients remain alive through all service calls. Shared streams use
     // stereo IEEE float, so each acquired frame contains exactly two f32 samples.
@@ -235,12 +337,11 @@ fn pump(
         processor.update_curve(&curve);
         input.Start()?;
         output.Start()?;
-        let mut window = [0.0; 2048];
-        let mut index = 0;
         ready.send(rate)?;
         loop {
             match changes.try_recv() {
-                Ok(c) => processor.update_curve(&c),
+                Ok(c) if c.smooth => processor.transition_curve(&c.curve),
+                Ok(c) => processor.update_curve(&c.curve),
                 Err(mpsc::TryRecvError::Disconnected) => break,
                 Err(mpsc::TryRecvError::Empty) => (),
             }
@@ -265,19 +366,7 @@ fn pump(
                 );
             }
             capture.ReleaseBuffer(frames)?;
-            // Four snapshots per second. Never wait for the UI or FFT worker.
-            for frame in samples.chunks_exact(2) {
-                if index < window.len() {
-                    window[index] = (frame[0] + frame[1]) * 0.5;
-                }
-                index += 1;
-                if index == window.len() {
-                    let _ = tap.try_send((rate, window));
-                }
-                if index == rate as usize / 4 {
-                    index = 0;
-                }
-            }
+            tap.capture(samples, rate);
             processor.process_stereo_interleaved(samples);
             // Bound latency if the independent endpoint clocks drift.
             let count = frames.min(capacity.saturating_sub(output.GetCurrentPadding()?));
@@ -300,6 +389,56 @@ fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn display_follows_the_latest_audio_without_consuming_profile_windows() {
+        for rate in [32000, 44100, 48000, 96000, 192000] {
+            let (long_tx, adaptive) = mpsc::sync_channel(4);
+            let (profile, windows) = mpsc::sync_channel(8);
+            let spectrum = Arc::new(Mutex::new(None));
+            let mut tap = AnalysisTap {
+                adaptive: long_tx,
+                long_window: Box::new([0.0; 8192]),
+                profile,
+                spectrum: Arc::clone(&spectrum),
+                window: [0.0; 2048],
+                index: 0,
+            };
+            let mut displayed = 0;
+            // Deliberately split windows across irregularly sized stereo packets.
+            let audio = (0..rate).flat_map(|i| [i as f32, 0.0]).collect::<Vec<_>>();
+            for packet in audio.chunks(746) {
+                tap.capture(packet, rate);
+                if let Some(frame) = spectrum.lock().unwrap().take() {
+                    displayed += 1;
+                    assert_eq!(frame.rate, rate);
+                    assert_eq!(frame.samples[2047] - frame.samples[0], 1023.5);
+                }
+            }
+            assert_eq!(displayed, if rate == 32000 { 12 } else { 20 });
+            assert_eq!(adaptive.try_iter().count(), 4);
+            let starts: Vec<_> = windows.try_iter().map(|(_, w)| w[0]).collect();
+            assert_eq!(
+                starts,
+                [
+                    0.0,
+                    rate as f32 / 8.0,
+                    rate as f32 / 4.0,
+                    3.0 * rate as f32 / 8.0
+                ]
+            );
+
+            // A busy display must never block capture or prevent profiling.
+            let busy = spectrum.lock().unwrap();
+            tap.capture(&audio, rate);
+            assert!(busy.is_none());
+            assert_eq!(windows.try_iter().count(), 4);
+            drop(busy);
+            tap.capture(&audio, rate);
+            assert!(spectrum.lock().unwrap().as_ref().unwrap().samples[0] > rate as f32 * 0.4);
+        }
+    }
 
     #[tokio::test]
     async fn standby_accepts_curves_without_external_software() -> Result<()> {

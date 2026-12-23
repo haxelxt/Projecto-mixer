@@ -62,7 +62,7 @@
 1. Implement custom `egui`/`eframe` dark anthracite (`#101216`, `#171A21`) theme with emerald (`#10B981`) & cyan (`#06B6D4`) accents, vector-drawn icons/sliders, and smooth animations.
 2. Build all 8 views: `Dashboard`, `Equalizer`, `Presets`, `Artists`, `Music Library`, `Audio Devices`, `Settings`, `Diagnostics`.
 3. Wire First-Run Setup Wizard modal when Equalizer APO is detected without the `Include: autoeq.txt` hook or when permissions need attention.
-4. Keep `Adaptive` mode visibly disabled with tooltip `"Disponibile dalla Milestone 6"` and show `"Analisi non disponibile"` in the spectrum analyzer unless explicit Demo Mode is turned on by the user.
+4. Enable `Adaptive` with pre-EQ WASAPI analysis, independent limits (0–12 dB, default ±4 dB) and a base curve overlay. Keep demo spectrum data separate from audio analysis.
 
 ## Phase 5: Verification
 1. `cargo fmt --check`

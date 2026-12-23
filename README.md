@@ -12,7 +12,7 @@ AutoEQ è un equalizzatore a 10 bande scritto in Rust. Su Windows riconosce il b
 
 ## Primo avvio su Windows
 
-**Con l’eseguibile già compilato**, apri `target\standalone\AutoEQ.exe` se presente. Se nel progetto esiste già `data\catalog.sqlite`, puoi usare subito il catalogo. Per l’ascolto bastano l’eseguibile e il database.
+**Con l’eseguibile già compilato**, apri `winbuild\AutoEQ.exe`. Il catalogo offline si trova in `winbuild\data\catalog.sqlite` ed è gestito con Git LFS. Se dopo il clone il file è di pochi byte, installa Git LFS ed esegui `git lfs pull` dalla radice del progetto. Per trasferire l’app su un altro PC, copia l’eseguibile insieme alla sottocartella `data`.
 
 **Partendo dai sorgenti**, installa [Rust stabile](https://rustup.rs/) con supporto all’edizione 2024 e gli strumenti di compilazione C++ di Visual Studio per il target MSVC. Dopo un clone Git, segui [Ricostruire il catalogo](#ricostruire-il-catalogo) per ottenere i dati offline. Avvia l’app dalla radice del repository con `cargo run --locked -p autoeq`.
 
@@ -22,6 +22,8 @@ AutoEQ è un equalizzatore a 10 bande scritto in Rust. Su Windows riconosce il b
 2. In **Audio Devices** premi **Use as source** sulla seconda uscita. Ripeti la selezione a ogni avvio e inizia a volume basso.
 3. Apri **Settings → Metadata agent**. Se l’agente è fermo, premi **Start**. Attiva **Check the offline catalog first**. Per lavorare solo in locale lascia disattivati **MusicBrainz** e **Last.fm**.
 4. Riproduci un brano su Spotify Desktop. In **Dashboard** verifica il titolo, la modalità **Auto** e lo stato **EQ ON**. In **Settings → Metadata agent** cerca la fonte `Zenodo` per confermare che il catalogo ha riconosciuto il brano.
+
+In **Dashboard** e **Equalizer**, **WASAPI · Live (Pre-EQ)** mostra lo spettro a 24 bande, il livello RMS e il picco della sorgente prima dei filtri. Funziona anche in **Manual** e **Bypass**. Se vedi **DEMO MODE**, disattiva **Settings → Demo Spectrum Mode** per visualizzare il segnale reale.
 
 Per confrontare il risultato con il suono originale usa **Bypass**. **Audio Devices → Restore Neutral EQ** azzera la correzione. Per tornare alla riproduzione diretta, premi **Stop routing** e ripristina l’uscita di Spotify nel mixer Windows.
 
@@ -100,8 +102,26 @@ La confidenza indica quanto il motore considera affidabile la fonte. Track EQ us
 
 - **Auto** e **Personal** condividono il calcolo Track EQ. Le associazioni riconosciute per brano, album o artista mantengono la curva salvata. Personal non apprende ancora automaticamente dai ritocchi.
 - **Manual** permette di regolare direttamente le bande e il preamplificatore. **Bypass** esclude la correzione.
-- **Adaptive** è riservata alla futura elaborazione dinamica all’interno del brano.
+- **Adaptive** aggiunge alla curva del brano piccole variazioni continue basate sul segnale reale prima dei filtri. Le associazioni salvate per brano, album o artista hanno la precedenza.
 - **Presets** contiene [38 profili integrati](assets/presets/). Con una curva generata attiva, **Export Track EQ** la salva in TOML o JSON. Per richiamare una curva su un brano specifico usa **Save Preset / Override → Save & Bind Override** e scegli l’ambito del brano.
+
+### Usare Adaptive
+
+Seleziona la sorgente in **Audio Devices**, avvia un brano e scegli **Adaptive** nella barra inferiore con **EQ ON**. In Dashboard e Equalizer la curva verde mostra il risultato e quella grigia tratteggiata la base. I quattro valori mostrano la correzione di maggiore ampiezza in ogni regione, prima dell’intensità globale.
+
+Il motore analizza quattro finestre al secondo del mix della sorgente WASAPI. Dopo circa tre secondi di segnale utile confronta gli ultimi due secondi con una media di riferimento che cresce fino a venti secondi. Attenua le variazioni persistenti e rilascia la correzione durante il silenzio. Senza audio reale rimane la curva base. Le barre Demo non pilotano mai il motore.
+
+In **Settings → Adaptive EQ** puoi regolare la correzione indipendentemente da Track EQ e Live EQ.
+
+| Controllo | Valore iniziale | Effetto |
+|---|---:|---|
+| Maximum Adaptive Correction | ±4 dB | Limite della variazione per banda da 0 a ±12 dB, a passi di 0,1 dB |
+| Adaptive Strength | 60% | Intensità della sola correzione dinamica |
+| Response Speed | Balanced | Velocità di attacco e rilascio, con opzioni Slow e Fast |
+| Bass, Warmth, Presence, Air | 100% | Sensibilità per regione. A zero la regione conserva i guadagni di base |
+| Show Base Curve | Attivo | Sovrappone la base al grafico della curva applicata |
+
+Il limite è un massimo, non un guadagno fisso. Se la base è a +9 dB e Adaptive richiede altri +5 dB, la banda si ferma a +12 dB. Con **Intensity** all’80% il guadagno diventa +9,6 dB, poi si applicano le impostazioni del preamplificatore. **Reset Adaptive EQ** ripristina i valori della tabella.
 
 ## Catalogo musicale offline
 
@@ -165,6 +185,7 @@ Con il CSV v1, l’importatore stampa `Verified 763128 tracks`. Il test verifica
 | `Stopped` | Premi **Start** in **Settings → Metadata agent** e verifica che la ricerca nel catalogo sia attiva. |
 | `Running - no matching tags` | Verifica titolo, artista, album e soglia di confidenza. Puoi usare Live EQ o salvare una curva personale per il brano. |
 | La curva cambia ma il suono resta uguale | Controlla **EQ ON**, escludi **Bypass** e verifica che Spotify usi la stessa uscita scelta come sorgente in **Audio Devices**. |
+| `WASAPI in attesa di audio` | Avvia la riproduzione. Nel mixer volume di Windows controlla che Spotify invii l’audio alla seconda uscita e che il volume sia attivo. |
 
 ## Agente, cache e privacy
 
